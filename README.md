@@ -73,50 +73,50 @@ Local-RAG-Assistant/
 
 ## Run locally on Windows
 
-### 1. Create and activate a fresh virtual environment
+### Quick start
 
-Open the project folder in VS Code, then run:
+Install Python 3.11 with the Python launcher and [Ollama for Windows](https://ollama.com/download/windows). Open Ollama once. Clone or extract the project to a writable folder, then double-click **Start-Folio.cmd** beside manage.py. You can also run it from CMD.
 
-```powershell
+```cmd
+Start-Folio.cmd
+```
+
+- On a fresh clone the launcher creates venv, installs requirements, and creates .env with a random secret. It asks before pulling a missing language model. Allow time, internet access and disk space for the downloads. The embedding model downloads separately on first indexing.
+- Existing installations use RAGenv, venv or .venv in that order. Existing .env files are preserved. The launcher does not upgrade existing packages. It checks installed package names and model availability, but cannot guarantee native libraries load or that inference succeeds.
+- The launcher runs Django checks and SQLite migrations, starts the local development server and opens http://127.0.0.1:8000 after its health check succeeds. Keep CMD open. Stop with Ctrl+C before starting another copy.
+- Use the manual setup for a different environment name, PostgreSQL or hosted providers. For a busy port, stop your earlier server. For a model connection error, check ollama list and OLLAMA_BASE_URL. Do not start a second Ollama server.
+
+### Manual setup in Windows CMD
+
+For a new project environment run
+
+```cmd
 py -3.11 -m venv venv
-.\venv\Scripts\Activate.ps1
+call venv\Scripts\activate.bat
 ```
-
-For Git Bash:
-
-```bash
-python -m venv venv
-source venv/Scripts/activate
-```
-
-Use Python 3.11 for the smoothest compatibility with the ML and vector-search dependencies.
 
 ### 2. Install dependencies
 
 ```bash
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 `sentence-transformers` installs PyTorch as a dependency. The first indexing request downloads the `all-MiniLM-L6-v2` embedding model, so the first run needs internet access and may take longer than later runs.
 
 ### 3. Configure environment variables
 
-Copy `.env.example` to `.env`. The app loads `.env` automatically.
-
-```bash
-# PowerShell
-Copy-Item .env.example .env
-
-# Git Bash
-cp .env.example .env
+```cmd
+if not exist .env copy .env.example .env
 ```
+
+Set a unique SECRET_KEY in a newly copied .env file. Django loads the file automatically.
 
 For local Ollama, the default values are already set. Keep `LLM_PROVIDER=ollama` and `OLLAMA_BASE_URL=http://localhost:11434`.
 
 ### 4. Install and start Ollama
 
-Install Ollama from [ollama.com/download](https://ollama.com/download), then run:
+Open Ollama and run ollama list first. If the model is missing, run:
 
 ```bash
 ollama pull llama3.2:1b
@@ -135,7 +135,6 @@ Enter a small test prompt, then type `/bye` to exit.
 
 ```bash
 python manage.py migrate
-python manage.py createsuperuser  # optional, for /admin/
 python manage.py test assistant
 python manage.py runserver
 ```
