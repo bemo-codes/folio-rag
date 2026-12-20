@@ -137,3 +137,10 @@ dialog::backdrop,#scrim {background:#14241560}
 #preview button {background:var(--soft);color:var(--ink);width:34px}
 #passage-name {font-size:16px;line-height:1.5;padding-right:38px;overflow-wrap:break-word}
 #passage-text {border-top:1px solid var(--line);padding-top:18px;font-size:17px;line-height:1.75}
+
+/* Keep short column headers intact and scroll wide tables within the answer. */
+.message-content table {width:100%;overflow-wrap:normal}
+.message-content :is(th,td) {min-width:8rem;vertical-align:top;word-break:normal}
+.message-content :is(th,td):first-child {min-width:9rem}
+.message-content td {overflow-wrap:break-word}
+.message-content li>strong:first-child {font-weight:600}

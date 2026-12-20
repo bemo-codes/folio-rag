@@ -59,3 +59,35 @@ class SourceTests(TestCase):
                 url = f"/api/documents/{self.first.id}/passages/0/"
                 self.assertEqual(self.client.get(url).json()["text"], "one.txt")
                 self.assertIsNone(engine.passage(self.other.pk, self.first.pk, 0))
+
+    def test_overview_scope_and_order(self):
+        with TemporaryDirectory(ignore_cleanup_errors=True) as path, self.settings(CHROMA_PATH=path):
+            engine = RAGEngine()
+            self.first.chunk_count = 6
+            self.first.save()
+            doc = str(self.first.pk)
+            order = [5, 3, 4, 1, 2, 0]
+            engine.collection.add(
+                ids=[f"{doc}_{i}" for i in order],
+                documents=[f"Section {i}" for i in order],
+                embeddings=[[1., 0.]] * len(order),
+                metadatas=[{"doc_id": doc, "user_id": str(self.user.pk),
+                            "source": "sample.txt", "chunk_index": i} for i in order],
+            )
+            engine.generate = Mock(return_value="Overview [S1]")
+            for limit, expected in [(4, [0, 2, 3, 5]), (8, list(range(6)))]:
+                reply = engine.ask(self.user.pk, "Summarize this document using bullet points.",
+                                   document_ids=[doc], top_k=limit,
+                                   history=[{"role": "assistant", "content": "Old claim"}])
+                self.assertEqual([s["chunk"] for s in reply["sources"]], expected)
+                messages = engine.generate.call_args.args[0]
+                self.assertEqual(len(messages), 2)
+                self.assertIn("Section 0", messages[-1]["content"])
+            with self.assertRaises(ValueError):
+                engine.ask(self.other.pk, "Summarize this document", document_ids=[doc])
+
+    def test_specific_question_stays_semantic(self):
+        self.assertTrue(RAGEngine.is_overview("Explain this entire document in detail, section by section."))
+        self.assertTrue(RAGEngine.is_overview("Summarize the main ideas in the selected sources."))
+        self.assertFalse(RAGEngine.is_overview("Summarize the database skills listed in this resume."))
+        self.assertFalse(RAGEngine.is_overview("What is the report's conclusion about costs?"))

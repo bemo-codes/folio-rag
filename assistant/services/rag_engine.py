@@ -5,6 +5,7 @@
 ###############################################################################
 
 import logging
+import re
 from contextlib import closing
 import threading
 from functools import lru_cache
@@ -186,13 +187,6 @@ class RAGEngine:
             self.collection.delete(ids=ids)
         return len(ids)
 
-    # -------------------------------------------------------------------------
-    # Function name: ask
-    # Input: user_id, question, top_k, history
-    # Description: Retrieves passages within one user's library and generates an answer.
-    # Output: Dictionary containing answer and source references
-    # Author: Shivam Ramesh Kurlekar
-    # -------------------------------------------------------------------------
     def passage(self, user_id, document_id, chunk):
         result = self.collection.get(
             ids=[f"{document_id}_{chunk}"],
@@ -201,39 +195,67 @@ class RAGEngine:
         )
         return next(iter(result.get("documents") or []), None)
 
+    @staticmethod
+    def is_overview(question):
+        """Use document order for broad summaries, semantic matches for specific questions."""
+        return bool(re.search(
+            r"\b(?:summari[sz]e|overview of|summary of|explain|describe|what is|what's)\s+"
+            r"(?:(?:this|the|my|these|selected|entire|whole|uploaded|attached|main|ideas|in)\s+)*"
+            r"(?:documents?|files?|pdf|reports?|sources?|résumé|resume|cv)\b"
+            r"(?=\s*(?:$|[.?!,]|about\b|using\b|in detail\b|section by section\b|in \d+\b))",
+            question.strip(), re.I
+        ))
+
+    def overview_passages(self, doc_id, total, limit, scope):
+        count = min(total, limit)
+        if count < 1:
+            return []
+        # Spread the budget across the document, including the opening and ending.
+        positions = [round(i * (total - 1) / max(count - 1, 1)) for i in range(count)]
+        ids = [f"{doc_id}_{i}" for i in positions]
+        result = self.collection.get(ids=ids, where=scope, include=["documents", "metadatas"])
+        by_id = {key: (text, metadata, None) for key, text, metadata in
+                 zip(result["ids"], result["documents"], result["metadatas"])}
+        if set(by_id) != set(ids):
+            raise RuntimeError("Incomplete document index")
+        return [by_id[key] for key in ids]
+
+    def search_passages(self, question, limit, scope):
+        available = self.collection.get(where=scope, include=[], limit=limit)["ids"]
+        if not available:
+            return []
+        vector = self.get_embedding_model().encode(
+            question, convert_to_numpy=True, normalize_embeddings=True,
+        ).tolist()
+        result = self.collection.query(
+            query_embeddings=[vector], n_results=len(available), where=scope,
+            include=["documents", "metadatas", "distances"],
+        )
+        return zip(result["documents"][0], result["metadatas"][0], result["distances"][0])
+
     def ask(self, user_id, question, top_k=4, history=None, document_ids=None, stream=False):
         ready = Document.objects.filter(owner_id=user_id, status=Document.Status.READY)
         if document_ids is not None:
             ready = ready.filter(pk__in=document_ids)
-        allowed = {str(pk) for pk in ready.values_list("pk", flat=True)}
+        counts = {str(pk): n for pk, n in ready.values_list("pk", "chunk_count")}
+        allowed = set(counts)
         if not allowed or (document_ids is not None and allowed != set(document_ids)):
             raise ValueError("Choose available documents from your library.")
         user_scope = {"$and": [
             {"user_id": {"$eq": str(user_id)}},
             {"doc_id": {"$in": sorted(allowed)}},
         ]}
-        available_ids = self.collection.get(where=user_scope, include=[], limit=8).get("ids") or []
-        if not available_ids:
-            raise ValueError("Your library is empty. Add a document before asking a question.")
-
-        query_embedding = self.get_embedding_model().encode(
-            question,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-        ).tolist()
-        result = self.collection.query(
-            query_embeddings=[query_embedding],
-            n_results=min(max(1, int(top_k)), 8, len(available_ids)),
-            where=user_scope,
-            include=["documents", "metadatas", "distances"],
-        )
-
-        documents = (result.get("documents") or [[]])[0]
-        metadatas = (result.get("metadatas") or [[]])[0]
-        distances = (result.get("distances") or [[]])[0]
+        limit = min(8, max(1, int(top_k)))
+        overview = len(allowed) == 1 and self.is_overview(question)
+        if overview:
+            doc_id = next(iter(allowed))
+            matches = self.overview_passages(doc_id, counts[doc_id], limit, user_scope)
+            history = []  # Earlier generated summaries are not evidence.
+        else:
+            matches = self.search_passages(question, limit, user_scope)
 
         passages, sources = [], []
-        for index, (chunk, metadata, distance) in enumerate(zip(documents, metadatas, distances)):
+        for chunk, metadata, distance in matches:
             if not metadata or metadata.get("doc_id") not in allowed or metadata.get("user_id") != str(user_id):
                 raise RuntimeError("Unexpected document ownership")
             if distance is not None and float(distance) > settings.RAG_MAX_DISTANCE:
@@ -251,10 +273,18 @@ class RAGEngine:
             }
 
         passage_text = "\n\n".join(passages)
+        guidance = ""
+        if overview:
+            guidance = (
+                f"These are {len(passages)} of {counts[doc_id]} passages in document order. "
+                "Identify the document using its opening and headings. Preserve stated roles exactly. "
+                "Do not infer a job title or publications from projects. "
+                "Use only sections supported by the text. Omit unsolicited recommendations. "
+                "If coverage is partial, describe only the available excerpts.\n"
+            )
         prompt = (
             "Use the following retrieved passages to answer the user's question. "
-            "Answer directly and briefly. For recommendations, distinguish the report's own conclusions "
-            "from the studies it quotes. If no recommendation appears, say so. "
+            f"Answer directly and briefly. {guidance}"
             "End each supported point with an exact passage tag such as [S1]. "
             "Numbers like [3] in the original document are bibliography entries, never passage tags. "
             "Do not guess acronym expansions. Use separate lines for list items.\n\n"
