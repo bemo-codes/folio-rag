@@ -1,3 +1,4 @@
+from uuid import UUID
 import json
 import logging
 from functools import wraps
@@ -47,7 +48,7 @@ def read_json(request):
 @ensure_csrf_cookie
 @login_required
 def dashboard(request):
-    return render(request, "assistant/dashboard.html")
+    return render(request, "assistant/dashboard.html", {"hosted": settings.LLM_PROVIDER == "openai"})
 
 
 def login_view(request):
@@ -253,6 +254,19 @@ def api_conversation_detail(request, conversation_id):
 def api_chat(request):
     try:
         payload = read_json(request)
+        if not isinstance(payload, dict):
+            return JsonResponse({"error": "Expected a JSON object."}, status=400)
+        selected = payload.get("document_ids")
+        if selected is not None:
+            try:
+                if not isinstance(selected, list) or not selected:
+                    raise ValueError
+                selected = {str(UUID(str(pk))) for pk in selected}
+            except ValueError:
+                return JsonResponse({"error": "Choose one or more documents."}, status=400)
+            count = Document.objects.filter(owner=request.user, status=Document.Status.READY, pk__in=selected).count()
+            if count != len(selected):
+                return JsonResponse({"error": "A selected document is unavailable."}, status=404)
         question = str(payload.get("question", "")).strip()
         if not question:
             return JsonResponse({"error": "Write a question first."}, status=400)
@@ -266,8 +280,14 @@ def api_chat(request):
             conversation = Conversation.objects.create(owner=request.user)
 
         previous_messages = list(
-            conversation.messages.order_by("-created_at").values("role", "content")[:6]
+            conversation.messages.order_by("-created_at", "-id").values("role", "content", "sources")[:6]
         )
+        # Stop at the last answer that relied on a source outside the current selection.
+        if selected is not None:
+            for index, item in enumerate(previous_messages):
+                if any(source.get("document_id") not in selected for source in item["sources"]):
+                    previous_messages = previous_messages[:index]
+                    break
         previous_messages.reverse()
         Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
 
@@ -281,6 +301,7 @@ def api_chat(request):
             question=question,
             top_k=top_k,
             history=previous_messages,
+            document_ids=selected,
         )
         Message.objects.create(
             conversation=conversation,
@@ -307,3 +328,19 @@ def api_chat(request):
         return JsonResponse({
             "error": "I couldn't complete that response. The language model may be unavailable; check its connection and try again."
         }, status=503)
+
+
+@require_GET
+@api_login_required
+def api_passage(request, document_id, chunk):
+    doc = get_object_or_404(Document, pk=document_id, owner=request.user, status=Document.Status.READY)
+    if chunk >= doc.chunk_count:
+        raise Http404
+    try:
+        passage = get_engine().passage(request.user.pk, doc.pk, chunk)
+    except Exception:
+        logger.exception("Passage lookup failed for %s", doc.pk)
+        return JsonResponse({"error": "Could not open this passage."}, status=503)
+    if not passage:
+        raise Http404
+    return JsonResponse({"text": passage, "name": doc.original_name})

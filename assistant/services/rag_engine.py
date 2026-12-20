@@ -15,7 +15,7 @@ from docx import Document as WordDocument
 from ollama import Client as OllamaClient
 from openai import OpenAI
 from pypdf import PdfReader
-from sentence_transformers import SentenceTransformer
+from assistant.models import Document
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ class RAGEngine:
         if self.embedding_model is None:
             with self.model_lock:
                 if self.embedding_model is None:
+                    from sentence_transformers import SentenceTransformer
                     self.embedding_model = SentenceTransformer(settings.EMBEDDING_MODEL)
         return self.embedding_model
 
@@ -191,9 +192,26 @@ class RAGEngine:
     # Output: Dictionary containing answer and source references
     # Author: Shivam Ramesh Kurlekar
     # -------------------------------------------------------------------------
-    def ask(self, user_id, question, top_k=4, history=None):
-        user_scope = {"user_id": {"$eq": str(user_id)}}
-        available_ids = self.collection.get(where=user_scope, include=[]).get("ids") or []
+    def passage(self, user_id, document_id, chunk):
+        result = self.collection.get(
+            ids=[f"{document_id}_{chunk}"],
+            where={"$and": [{"user_id": str(user_id)}, {"doc_id": str(document_id)}]},
+            include=["documents"],
+        )
+        return next(iter(result.get("documents") or []), None)
+
+    def ask(self, user_id, question, top_k=4, history=None, document_ids=None):
+        ready = Document.objects.filter(owner_id=user_id, status=Document.Status.READY)
+        if document_ids is not None:
+            ready = ready.filter(pk__in=document_ids)
+        allowed = {str(pk) for pk in ready.values_list("pk", flat=True)}
+        if not allowed or (document_ids is not None and allowed != set(document_ids)):
+            raise ValueError("Choose available documents from your library.")
+        user_scope = {"$and": [
+            {"user_id": {"$eq": str(user_id)}},
+            {"doc_id": {"$in": sorted(allowed)}},
+        ]}
+        available_ids = self.collection.get(where=user_scope, include=[], limit=8).get("ids") or []
         if not available_ids:
             raise ValueError("Your library is empty. Add a document before asking a question.")
 
@@ -215,13 +233,15 @@ class RAGEngine:
 
         passages, sources = [], []
         for index, (chunk, metadata, distance) in enumerate(zip(documents, metadatas, distances)):
+            if not metadata or metadata.get("doc_id") not in allowed or metadata.get("user_id") != str(user_id):
+                raise RuntimeError("Unexpected document ownership")
             if distance is not None and float(distance) > settings.RAG_MAX_DISTANCE:
                 continue
             source_number = len(passages) + 1
             source_name = (metadata or {}).get("source", "Uploaded document")
             chunk_number = int((metadata or {}).get("chunk_index", 0))
             passages.append(f"[S{source_number}] {source_name}, passage {chunk_number + 1}\n{chunk}")
-            sources.append({"tag": f"S{source_number}", "name": source_name, "chunk": chunk_number})
+            sources.append({"tag": f"S{source_number}", "name": source_name, "chunk": chunk_number, "document_id": metadata["doc_id"]})
 
         if not passages:
             return {
