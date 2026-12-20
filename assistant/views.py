@@ -9,7 +9,8 @@ from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm
-from django.http import Http404, JsonResponse
+from django.db import transaction
+from django.http import Http404, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -277,11 +278,11 @@ def api_chat(request):
         if conversation_id:
             conversation = get_object_or_404(Conversation, id=conversation_id, owner=request.user)
         else:
-            conversation = Conversation.objects.create(owner=request.user)
+            conversation = Conversation(owner=request.user)
 
         previous_messages = list(
             conversation.messages.order_by("-created_at", "-id").values("role", "content", "sources")[:6]
-        )
+        ) if conversation_id else []
         # Stop at the last answer that relied on a source outside the current selection.
         if selected is not None:
             for index, item in enumerate(previous_messages):
@@ -289,36 +290,25 @@ def api_chat(request):
                     previous_messages = previous_messages[:index]
                     break
         previous_messages.reverse()
-        Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
+
 
         try:
             top_k = max(1, min(int(payload.get("top_k", 4)), 8))
         except (TypeError, ValueError):
             top_k = 4
 
-        result = get_engine().ask(
-            user_id=request.user.id,
-            question=question,
-            top_k=top_k,
-            history=previous_messages,
-            document_ids=selected,
-        )
-        Message.objects.create(
-            conversation=conversation,
-            role=Message.Role.ASSISTANT,
-            content=result["answer"],
-            sources=result.get("sources", []),
-        )
-        if conversation.title == "New conversation":
-            conversation.title = question[:96].strip() or "New conversation"
-        conversation.save(update_fields=["title", "updated_at"])
+        options = dict(user_id=request.user.pk, question=question, top_k=top_k,
+                       history=previous_messages, document_ids=selected)
+        if payload.get("stream") is True:
+            response = StreamingHttpResponse(
+                stream_reply(conversation, options), content_type="application/x-ndjson"
+            )
+            response["Cache-Control"] = "no-store, no-transform"
+            response["X-Accel-Buffering"] = "no"
+            return response
 
-        return JsonResponse({
-            "conversation_id": str(conversation.id),
-            "title": conversation.title,
-            "answer": result["answer"],
-            "sources": result.get("sources", []),
-        })
+        result = get_engine().ask(**options)
+        return JsonResponse(save_turn(conversation, question, result["answer"], result["sources"]))
     except Http404:
         return JsonResponse({"error": "That conversation could not be found."}, status=404)
     except ValueError as error:
@@ -344,3 +334,45 @@ def api_passage(request, document_id, chunk):
     if not passage:
         raise Http404
     return JsonResponse({"text": passage, "name": doc.original_name})
+
+
+@transaction.atomic
+def save_turn(conversation, question, answer, sources):
+    # Defer both messages until generation finishes so interrupted replies stay out of history.
+    if conversation._state.adding:
+        conversation.save(force_insert=True)
+    if conversation.title == "New conversation":
+        conversation.title = question[:96].strip()
+    conversation.save(update_fields=["title", "updated_at"])
+    Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
+    Message.objects.create(conversation=conversation, role=Message.Role.ASSISTANT,
+                           content=answer, sources=sources)
+    return {"conversation_id": str(conversation.pk), "title": conversation.title,
+            "answer": answer, "sources": sources}
+
+
+def stream_reply(conversation, options):
+    def event(**fields):
+        return json.dumps(fields) + "\n"
+
+    tokens = None
+    try:
+        yield event(status="searching")
+        result = get_engine().ask(**options, stream=True)
+        tokens = result.get("tokens")
+        parts = []
+        for token in tokens if tokens is not None else [result["answer"]]:
+            if token:
+                parts.append(token)
+                yield event(token=token)
+        answer = "".join(parts).strip()
+        if not answer:
+            raise RuntimeError("Empty model reply")
+        saved = save_turn(conversation, options["question"], answer, result["sources"])
+        yield event(done=True, **saved)
+    except Exception:
+        logger.exception("Streaming failed for conversation %s", conversation.pk)
+        yield event(error="Could not finish the answer. Check your sources and model connection.")
+    finally:
+        if hasattr(tokens, "close"):
+            tokens.close()

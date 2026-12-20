@@ -105,6 +105,7 @@ async function showPassage(source) {
   document.getElementById("passage-name").textContent = source.name;
   text.textContent = "Opening passage…";
   preview.showModal();
+  preview.scrollTop = 0;
   const key = source.document_id + "/" + source.chunk;
   preview.dataset.key = key;
   try {
@@ -116,17 +117,109 @@ async function showPassage(source) {
   }
 }
 
-// Only create text nodes and known tags, including for untrusted model output.
-function formatAnswer(container, content) {
-  for (const token of content.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)) {
-    const bold = token.startsWith("**") && token.endsWith("**") && token.length > 4;
-    const code = token.startsWith("`") && token.endsWith("`") && token.length > 2;
-    if (!bold && !code) container.append(token);
-    else {
-      const el = document.createElement(bold ? "strong" : "code");
-      el.textContent = bold ? token.slice(2, -2) : token.slice(1, -1);
-      container.append(el);
+// Parse a small Markdown subset without injecting model-generated HTML.
+function formatAnswer(container, content, sources) {
+  function inline(parent, value, nested = false) {
+    const parts = value.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|\[S\d+\])/g);
+    for (const part of parts) {
+      const source = sources.find(item => item.document_id && part === "[" + item.tag + "]");
+      if (source) {
+        const link = document.createElement("button");
+        link.className = "inline-source";
+        link.textContent = part;
+        link.title = source.name + " · passage " + (source.chunk + 1);
+        link.onclick = () => showPassage(source);
+        parent.append(link);
+      } else if (/^\x60[^\x60]+\x60$/.test(part)) {
+        const code = document.createElement("code");
+        code.textContent = part.slice(1, -1);
+        parent.append(code);
+      } else if (!nested && /^\*\*[^*]+\*\*$/.test(part)) {
+        const bold = document.createElement("strong");
+        inline(bold, part.slice(2, -2), true);
+        parent.append(bold);
+      } else parent.append(part);
     }
+  }
+
+  const lines = content.replace(/\r/g, "").split("\n");
+  const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
+  let list;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const item = line.match(/^([-*+]|\d+[.)])\s+(.+)/);
+    if (item) {
+      const tag = /^\d/.test(item[1]) ? "ol" : "ul";
+      if (list?.localName !== tag) {
+        list = document.createElement(tag);
+        container.append(list);
+      }
+      inline(list.appendChild(document.createElement("li")), item[2]);
+      continue;
+    }
+    list = null;
+    if (!line) continue;
+    if (/^\x60{3}/.test(line)) {
+      const block = [];
+      while (++i < lines.length && !/^\s*\x60{3}/.test(lines[i])) block.push(lines[i]);
+      const pre = document.createElement("pre");
+      pre.textContent = block.join("\n");
+      container.append(pre);
+    } else if (line.includes("|") && lines[i+1]?.includes("|") &&
+               cells(lines[i+1]).every(cell => /^:?-{3,}:?$/.test(cell))) {
+      const wrap = document.createElement("div");
+      wrap.className = "table-wrap";
+      const table = wrap.appendChild(document.createElement("table"));
+      const row = (value, tag) => {
+        const tr = table.insertRow();
+        cells(value).forEach(cell => inline(tr.appendChild(document.createElement(tag)), cell));
+      };
+      row(line, "th");
+      i++;
+      while (lines[i+1]?.includes("|")) row(lines[++i], "td");
+      container.append(wrap);
+    } else {
+      const heading = line.match(/^#{1,6}\s+(.+)/);
+      inline(container.appendChild(document.createElement(heading ? "h3" : "p")), heading ? heading[1] : line);
+    }
+  }
+}
+
+async function streamChat(payload, signal, output) {
+  const response = await fetch("/api/chat/", {
+    method: "POST", signal, credentials: "same-origin",
+    headers: {"Content-Type": "application/json", "X-CSRFToken": cookieValue("csrftoken")},
+    body: JSON.stringify({...payload, stream: true}),
+  });
+  if (response.status === 401) window.location.assign("/accounts/login/");
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "Request failed (" + response.status + ")");
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  const text = document.createTextNode("");
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error("The connection closed before the answer finished.");
+      const lines = (pending + value).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        const event = JSON.parse(line);
+        if (event.error) throw new Error(event.error);
+        if (event.done) return event;
+        if (event.token) {
+          const follow = chatArea.scrollHeight - chatArea.scrollTop - chatArea.clientHeight < 80;
+          if (!text.parentNode) output.replaceChildren(text);
+          text.appendData(event.token);
+          if (follow) chatArea.scrollTop = chatArea.scrollHeight;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -173,7 +266,7 @@ function addMessage(role, content, sources = []) {
   meta.append(author);
   const bubble = document.createElement("div");
   bubble.className = "message-content";
-  if (role === "assistant") formatAnswer(bubble, content);
+  if (role === "assistant") formatAnswer(bubble, content, sources);
   else bubble.textContent = content;
   body.append(meta, bubble);
 
@@ -399,35 +492,39 @@ chatForm.addEventListener("submit", async event => {
     return;
   }
   busy = true;
-  sendButton.disabled = true;
+  const controller = new AbortController();
+  const stop = document.getElementById("stop-button");
+  sendButton.hidden = true;
+  stop.hidden = false;
+  stop.onclick = () => controller.abort();
   questionInput.disabled = true;
-  addMessage("user", question);
+  chatArea.querySelectorAll(".typing-row").forEach(row => row.remove());
+  const questionRow = addMessage("user", question);
   questionInput.value = "";
   questionInput.style.height = "auto";
   const typing = showTyping();
   try {
-    const result = await api("/api/chat/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        conversation_id: activeConversationId,
-        question,
-        top_k: Number(topK.value),
-        document_ids: documentIds,
-      }),
-    });
+    const result = await streamChat({
+      conversation_id: activeConversationId, question,
+      top_k: Number(topK.value), document_ids: documentIds,
+    }, controller.signal, typing);
     typing.remove();
     addMessage("assistant", result.answer, result.sources || []);
     activeConversationId = result.conversation_id;
     activeTitle.textContent = result.title;
-    await refreshConversations(activeConversationId);
+    refreshConversations(activeConversationId).catch(() => {
+      uploadStatus.textContent = "Reload to refresh conversation history.";
+    });
   } catch (error) {
-    typing.remove();
-    addMessage("assistant", error.message);
+    questionRow.remove();
+    typing.textContent = controller.signal.aborted ? "Stopped. Edit your question or send it again." : error.message;
     questionInput.value = question;
+    questionInput.dispatchEvent(new Event("input"));
   } finally {
     busy = false;
-    sendButton.disabled = false;
+    stop.onclick = null;
+    stop.hidden = true;
+    sendButton.hidden = false;
     questionInput.disabled = false;
     questionInput.focus();
   }

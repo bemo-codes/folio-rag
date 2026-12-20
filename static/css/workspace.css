@@ -115,3 +115,25 @@ dialog::backdrop,#scrim {background:#14241560}
   #dock {margin-bottom:10px}
   h1 {font-size:32px}
 }
+
+/* Answer formatting and source reader */
+#send-button[hidden], #stop-button[hidden] {display:none}
+#stop-button {background:var(--accent);color:var(--on);padding:10px 12px}
+.typing-row {white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.7}
+.message-content :is(p,h3,ol,ul) {margin:0 0 .7em}
+.message-content h3 {font-size:1.07em}
+.message-content :is(ul,ol) {padding-left:1.4em}
+.message-content li+li {margin-top:.36em}
+.message-content li::marker {color:var(--accent)}
+.message-content pre,.table-wrap {overflow:auto;max-width:100%;margin:12px 0}
+.message-content pre {padding:14px;background:var(--rail);border-radius:10px;font-size:14px}
+.message-content table {border-collapse:collapse;font-size:14px}
+.message-content :is(th,td) {border:1px solid var(--line);text-align:left;padding:7px 10px}
+.message-content th,.inline-source {background:var(--soft);color:var(--accent)}
+.inline-source {display:inline-block;padding:1px 6px;font-size:.8em;font-weight:600}
+.inline-source:hover {text-decoration:underline}
+#preview {margin:0 0 0 auto;width:min(100%,510px);max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;padding:26px}
+#preview form {position:sticky;top:0;z-index:1}
+#preview button {background:var(--soft);color:var(--ink);width:34px}
+#passage-name {font-size:16px;line-height:1.5;padding-right:38px;overflow-wrap:break-word}
+#passage-text {border-top:1px solid var(--line);padding-top:18px;font-size:17px;line-height:1.75}

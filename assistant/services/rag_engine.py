@@ -5,6 +5,7 @@
 ###############################################################################
 
 import logging
+from contextlib import closing
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -114,7 +115,7 @@ class RAGEngine:
     # -------------------------------------------------------------------------
     @staticmethod
     def chunk_text(text, chunk_size=1100, overlap=180):
-        text = " ".join(text.split())
+        text = "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
         chunks, start = [], 0
         while start < len(text):
             end = min(start + chunk_size, len(text))
@@ -200,7 +201,7 @@ class RAGEngine:
         )
         return next(iter(result.get("documents") or []), None)
 
-    def ask(self, user_id, question, top_k=4, history=None, document_ids=None):
+    def ask(self, user_id, question, top_k=4, history=None, document_ids=None, stream=False):
         ready = Document.objects.filter(owner_id=user_id, status=Document.Status.READY)
         if document_ids is not None:
             ready = ready.filter(pk__in=document_ids)
@@ -252,7 +253,11 @@ class RAGEngine:
         passage_text = "\n\n".join(passages)
         prompt = (
             "Use the following retrieved passages to answer the user's question. "
-            "Cite factual statements with the source tags provided. If the passages do not contain the answer, say so.\n\n"
+            "Answer directly and briefly. For recommendations, distinguish the report's own conclusions "
+            "from the studies it quotes. If no recommendation appears, say so. "
+            "End each supported point with an exact passage tag such as [S1]. "
+            "Numbers like [3] in the original document are bibliography entries, never passage tags. "
+            "Do not guess acronym expansions. Use separate lines for list items.\n\n"
             f"Retrieved passages:\n\n{passage_text}\n\n"
             f"Question: {question}"
         )
@@ -266,42 +271,52 @@ class RAGEngine:
             *history_messages,
             {"role": "user", "content": prompt},
         ]
+        if stream:
+            return {"tokens": self.generate_tokens(messages), "sources": sources}
         answer = self.generate(messages).strip()
         if not answer:
             raise RuntimeError("The language model returned an empty response. Try again.")
         return {"answer": answer, "sources": sources}
 
-    # -------------------------------------------------------------------------
-    # Function name: generate
-    # Input: messages (list)
-    # Description: Calls the configured local or OpenAI-compatible language model.
-    # Output: Generated answer (string)
-    # Author: Shivam Ramesh Kurlekar
-    # -------------------------------------------------------------------------
     def generate(self, messages):
+        return "".join(self.generate_tokens(messages))
+
+    def generate_tokens(self, messages):
+        """Release the upstream response when the browser disconnects."""
         if settings.LLM_PROVIDER == "ollama":
             response = self.ollama.chat(
-                model=settings.OLLAMA_MODEL,
-                messages=messages,
-                options={"temperature": 0.35},
+                model=settings.OLLAMA_MODEL, messages=messages,
+                stream=True, options={"temperature": 0.15},
             )
-            return response.message.content
+            with closing(response):
+                for event in response:
+                    if event.message.content:
+                        yield event.message.content
+                    if event.done:
+                        return
+            raise RuntimeError("Ollama stream ended unexpectedly")
 
         if settings.LLM_PROVIDER == "openai":
             if not settings.OPENAI_API_KEY:
-                raise RuntimeError("OPENAI_API_KEY is missing. Add it to your environment variables.")
-            client_options = {"api_key": settings.OPENAI_API_KEY, "timeout": settings.LLM_TIMEOUT_SECONDS}
-            if settings.OPENAI_BASE_URL:
-                client_options["base_url"] = settings.OPENAI_BASE_URL
-            client = OpenAI(**client_options)
-            response = client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
-                messages=messages,
-                temperature=0.35,
-            )
-            return response.choices[0].message.content or ""
+                raise RuntimeError("Missing hosted provider key")
+            with OpenAI(api_key=settings.OPENAI_API_KEY, base_url=settings.OPENAI_BASE_URL or None,
+                        timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+                with client.chat.completions.create(
+                    model=settings.OPENAI_MODEL, messages=messages, stream=True, temperature=0.15
+                ) as response:
+                    for event in response:
+                        if not event.choices:
+                            continue
+                        choice = event.choices[0]
+                        if choice.delta.content:
+                            yield choice.delta.content
+                        if choice.finish_reason is not None:
+                            if choice.finish_reason != "stop":
+                                raise RuntimeError("Incomplete hosted response")
+                            return
+            raise RuntimeError("Hosted stream ended unexpectedly")
 
-        raise RuntimeError("Unknown LLM_PROVIDER. Choose 'ollama' or 'openai'.")
+        raise RuntimeError("Unknown provider")
 
 
 @lru_cache(maxsize=1)
