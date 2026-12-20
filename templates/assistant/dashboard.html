@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Folio · Workspace{% endblock %}
 {% block body_class %}workspace-page{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'css/workspace.css' %}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=4.3.1">{% endblock %}
 {% block content %}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -35,7 +35,7 @@
     <header class="bar">
       <button class="icon" data-toggle="history" aria-label="Show conversations"><svg><use href="#panel"/></svg></button>
       <strong id="active-title">New conversation</strong>
-      <button id="chat-tools" aria-label="Conversation options" title="Conversation options" hidden>•••</button>
+      <button id="chat-tools" type="button" aria-haspopup="dialog" aria-controls="options" aria-label="Conversation options" title="Conversation options" hidden>•••</button>
       <button class="icon" id="theme" aria-label="Toggle theme"><svg><use href="#moon"/></svg></button>
       <button class="icon" data-toggle="library" aria-label="Show sources"><svg><use href="#book"/></svg></button>
     </header>
@@ -107,4 +107,4 @@
   <div class="eyebrow" id="passage-label"></div><h2 id="passage-name"></h2><p id="passage-text"></p>
 </dialog>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/dashboard.js' %}" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/dashboard.js' %}?v=4.3.1" defer></script>{% endblock %}

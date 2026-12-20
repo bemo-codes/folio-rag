@@ -24,7 +24,7 @@ const titleInput = document.getElementById("chat-title");
 const toolsError = document.getElementById("tools-error");
 
 toolsButton.onclick = () => {
-  toolsError.textContent = "";
+  toolsError.textContent = busy ? "Export includes completed messages only." : "";
   titleInput.value = activeTitle.textContent;
   optionsDialog.showModal();
   titleInput.select();
@@ -575,7 +575,6 @@ async function sendQuestion(retry = null) {
     return;
   }
   busy = true;
-  toolsButton.disabled = true;
   const controller = new AbortController();
   const stop = document.getElementById("stop-button");
   sendButton.hidden = true;
@@ -621,7 +620,6 @@ async function sendQuestion(retry = null) {
     questionInput.dispatchEvent(new Event("input"));
   } finally {
     busy = false;
-    toolsButton.disabled = false;
     stop.onclick = null;
     stop.hidden = true;
     sendButton.hidden = false;
