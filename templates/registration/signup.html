@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Create account | Folio{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<main class="auth-layout">
+  <section class="auth-story"><a class="brand auth-brand" href="{% url 'login' %}"><span class="brand-mark">f.</span><span class="brand-copy"><strong>folio</strong><small>your document workspace</small></span></a><div class="auth-story-copy"><div class="welcome-kicker">YOUR WORK, WITH CONTEXT</div><h1>Keep the good<br><em>thinking close.</em></h1><p>Create a private workspace for your files and conversations. Your library stays tied to your account, not shared across users.</p></div><div class="auth-story-foot">A quieter place to make sense of what you have.</div></section>
+  <section class="auth-form-panel"><div class="auth-form-wrap"><div class="mobile-brand"><span class="brand-mark">f.</span><strong>folio</strong></div><div class="form-eyebrow">GET STARTED</div><h2>Create your workspace</h2><p class="form-intro">A few details and you are in.</p>
+    <form method="post" class="auth-form">{% csrf_token %}
+      {% if form.non_field_errors %}<div class="form-errors">{{ form.non_field_errors }}</div>{% endif %}
+      <label for="id_username">Username</label>{{ form.username }}{% if form.username.errors %}<div class="field-error">{{ form.username.errors|striptags }}</div>{% endif %}
+      <label for="id_email">Email</label>{{ form.email }}{% if form.email.errors %}<div class="field-error">{{ form.email.errors|striptags }}</div>{% endif %}
+      <label for="id_password1">Password</label>{{ form.password1 }}{% if form.password1.errors %}<div class="field-error">{{ form.password1.errors|striptags }}</div>{% endif %}
+      <label for="id_password2">Confirm password</label>{{ form.password2 }}{% if form.password2.errors %}<div class="field-error">{{ form.password2.errors|striptags }}</div>{% endif %}
+      <button class="auth-submit" type="submit">Create account <span>→</span></button>
+    </form>
+    <p class="auth-switch">Already have an account? <a href="{% url 'login' %}">Sign in</a></p>
+  </div></section>
+</main>
+{% endblock %}

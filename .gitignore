@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+
+# Virtual environments
+RAGenv/
+venv/
+.venv/
+env/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Django database
+db.sqlite3
+db.sqlite3-*
+*.sqlite3
+*.sqlite3-*
+
+# Uploaded documents
+media/*
+!media/.gitkeep
+
+# ChromaDB vector storage
+folio_chroma_db/*
+!folio_chroma_db/.gitkeep
+chroma_db/
+MarvellousDB/
+
+# AI models and cache
+model_cache/
+.cache/
+*.safetensors
+*.pt
+*.pth
+*.onnx
+
+# Generated static files
+staticfiles/
+
+# Logs
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# Operating system
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+*.bak

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Folio | Your document workspace{% endblock %}
+{% block body_class %}workspace-page{% endblock %}
+{% block content %}
+<div class="workspace">
+  <aside class="sidebar">
+    <a class="brand" href="{% url 'dashboard' %}" aria-label="Folio home">
+      <span class="brand-mark">f.</span>
+      <span class="brand-copy"><strong>folio</strong><small>your document workspace</small></span>
+    </a>
+
+    <button class="new-chat-button" id="new-chat-button" type="button"><span>＋</span> New conversation</button>
+
+    <section class="side-section conversation-section">
+      <div class="side-heading">RECENT CONVERSATIONS</div>
+      <div id="conversation-list" class="conversation-list"><div class="side-empty">Your conversations will appear here.</div></div>
+    </section>
+
+    <section class="side-section knowledge-section">
+      <div class="side-heading side-heading-row"><span>YOUR LIBRARY</span><span id="document-count" class="count-pill">0</span></div>
+      <label class="upload-card" id="upload-zone" for="file-input">
+        <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md">
+        <span class="upload-icon">＋</span>
+        <span><strong>Add documents</strong><small>PDF, Word, TXT or Markdown</small></span>
+      </label>
+      <div id="upload-status" class="upload-status" role="status" aria-live="polite"></div>
+      <div id="document-list" class="document-list"><div class="side-empty">No documents added yet.</div></div>
+    </section>
+
+    <div class="sidebar-footer">
+      <div class="privacy-note"><span class="privacy-icon">◈</span><span><strong>Your workspace is private</strong><small>Your files and chats stay scoped to your account.</small></span></div>
+      <div class="account-row">
+        <span class="user-avatar">{{ request.user.username|first|upper }}</span>
+        <span class="account-name"><strong>{{ request.user.username }}</strong><small>{{ request.user.email|default:"Personal workspace" }}</small></span>
+        <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="logout-button" title="Sign out" aria-label="Sign out">↗</button></form>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main-panel">
+    <header class="topbar">
+      <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong id="active-title">New conversation</strong></div>
+      <div class="service-state"><span class="service-dot" id="service-dot"></span><span id="service-label">Checking connection</span></div>
+    </header>
+
+    <section class="chat-shell">
+      <div id="chat-area" class="chat-area" aria-live="polite">
+        <div class="welcome-state" id="welcome-state">
+          <div class="welcome-kicker">A CLEARER WAY TO WORK WITH YOUR FILES</div>
+          <h1>Your documents,<br><em>in conversation.</em></h1>
+          <p>Bring your notes, reports and research together. Ask a question, compare ideas, or find the detail you remember reading but cannot quite locate.</p>
+          <div class="welcome-divider"></div>
+          <div class="starter-heading">A few ways to get started</div>
+          <div class="prompt-grid">
+            <button class="prompt-card" data-prompt="Give me a clear summary of the main points in my documents."><span class="prompt-symbol">↗</span><span><strong>Get the overview</strong><small>Pull out the main ideas and takeaways.</small></span></button>
+            <button class="prompt-card" data-prompt="What are the most important facts, figures, and dates in my documents?"><span class="prompt-symbol">⌕</span><span><strong>Find the details</strong><small>Surface numbers, dates and key facts.</small></span></button>
+            <button class="prompt-card" data-prompt="Compare the main arguments or approaches across my documents."><span class="prompt-symbol">⇄</span><span><strong>Compare sources</strong><small>Spot similarities and differences.</small></span></button>
+            <button class="prompt-card" data-prompt="Explain the most technical parts in simple language."><span class="prompt-symbol">¶</span><span><strong>Make it clearer</strong><small>Break down difficult sections.</small></span></button>
+          </div>
+          <div class="welcome-hint" id="welcome-hint">Start by adding a document in your library.</div>
+        </div>
+      </div>
+
+      <div class="composer-area">
+        <form id="chat-form" class="composer">
+          <textarea id="question-input" rows="1" maxlength="5000" placeholder="Ask a question about your documents..." required></textarea>
+          <div class="composer-bottom">
+            <div class="composer-note"><span class="note-dot"></span><span>Answers are grounded in your library</span><label for="top-k">Passages</label><select id="top-k"><option value="3">3</option><option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option></select></div>
+            <button id="send-button" class="send-button" type="submit"><span>Send</span><span class="send-arrow">↑</span></button>
+          </div>
+        </form>
+        <div class="composer-footnote">Folio can make mistakes. Check important details in the original document.</div>
+      </div>
+    </section>
+  </main>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/dashboard.js' %}" defer></script>{% endblock %}

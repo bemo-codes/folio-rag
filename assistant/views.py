@@ -1,0 +1,309 @@
+import json
+import logging
+from functools import wraps
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import login, logout
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.forms import AuthenticationForm
+from django.http import Http404, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
+from django.views.decorators.csrf import ensure_csrf_cookie
+
+from .forms import SignUpForm
+from .models import Conversation, Document, Message
+
+logger = logging.getLogger(__name__)
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+
+
+def get_engine():
+    # Delay importing PyTorch, ChromaDB, and model libraries until a RAG action is requested.
+    from .services.rag_engine import get_rag_engine
+    return get_rag_engine()
+
+
+def api_login_required(view_function):
+    @wraps(view_function)
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return JsonResponse({"error": "Your session has expired. Sign in again."}, status=401)
+        return view_function(request, *args, **kwargs)
+    return wrapper
+
+
+def read_json(request):
+    try:
+        return json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("The request body must contain valid JSON.")
+
+
+@ensure_csrf_cookie
+@login_required
+def dashboard(request):
+    return render(request, "assistant/dashboard.html")
+
+
+def login_view(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+    form = AuthenticationForm(request, data=request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        login(request, form.get_user())
+        next_url = request.POST.get("next") or request.GET.get("next")
+        if next_url and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return redirect(next_url)
+        return redirect("dashboard")
+    return render(request, "registration/login.html", {"form": form})
+
+
+def signup_view(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+    form = SignUpForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        user = form.save()
+        login(request, user)
+        messages.success(request, "Your workspace is ready.")
+        return redirect("dashboard")
+    return render(request, "registration/signup.html", {"form": form})
+
+
+@require_POST
+def logout_view(request):
+    logout(request)
+    return redirect("login")
+
+
+@require_GET
+def healthz(request):
+    # Public, lightweight endpoint for the hosting platform's process health check.
+    return JsonResponse({"status": "ok"})
+
+
+@require_GET
+@api_login_required
+def api_health(request):
+    try:
+        docs = Document.objects.filter(owner=request.user, status=Document.Status.READY)
+        return JsonResponse({
+            "status": "ok",
+            "documents": docs.count(),
+            "chunks": sum(d.chunk_count for d in docs.only("chunk_count")),
+            "provider": settings.LLM_PROVIDER,
+            "model": settings.OLLAMA_MODEL if settings.LLM_PROVIDER == "ollama" else settings.OPENAI_MODEL,
+        })
+    except Exception:
+        logger.exception("Health check failed")
+        return JsonResponse({"status": "error", "error": "The workspace could not be checked."}, status=503)
+
+
+@require_GET
+@api_login_required
+def api_documents(request):
+    items = Document.objects.filter(owner=request.user).values(
+        "id", "original_name", "file_size", "status", "chunk_count", "error_message", "created_at"
+    )
+    documents = [
+        {
+            "id": str(item["id"]),
+            "name": item["original_name"],
+            "size": item["file_size"],
+            "status": item["status"],
+            "chunks": item["chunk_count"],
+            "error": item["error_message"],
+            "created_at": item["created_at"].isoformat(),
+        }
+        for item in items
+    ]
+    return JsonResponse({"documents": documents})
+
+
+@require_POST
+@api_login_required
+def api_upload(request):
+    uploads = request.FILES.getlist("files")
+    if not uploads:
+        return JsonResponse({"error": "Choose at least one document to add."}, status=400)
+
+    total_size = sum(upload.size for upload in uploads)
+    max_file_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    max_batch_size = settings.MAX_UPLOAD_BATCH_MB * 1024 * 1024
+    if total_size > max_batch_size:
+        return JsonResponse({
+            "error": f"The selected files exceed the {settings.MAX_UPLOAD_BATCH_MB} MB total upload limit."
+        }, status=413)
+
+    indexed, errors = [], []
+    for uploaded in uploads:
+        original_name = Path(uploaded.name.replace("\\", "/")).name[:255]
+        extension = Path(original_name).suffix.lower()
+        if extension not in ALLOWED_EXTENSIONS:
+            errors.append(f"{original_name}: use PDF, DOCX, TXT, or MD files.")
+            continue
+        if uploaded.size <= 0:
+            errors.append(f"{original_name}: the file is empty.")
+            continue
+        if uploaded.size > max_file_size:
+            errors.append(f"{original_name}: the per-file limit is {settings.MAX_UPLOAD_SIZE_MB} MB.")
+            continue
+
+        document = Document(
+            owner=request.user,
+            original_name=original_name,
+            file_size=uploaded.size,
+            status=Document.Status.PROCESSING,
+        )
+        try:
+            document.file.save(original_name, uploaded, save=True)
+            chunks = get_engine().index_document(
+                document.file.path,
+                document.original_name,
+                request.user.id,
+                document.id,
+            )
+            document.status = Document.Status.READY
+            document.chunk_count = chunks
+            document.indexed_at = timezone.now()
+            document.save(update_fields=["status", "chunk_count", "indexed_at"])
+            indexed.append({"id": str(document.id), "name": document.original_name, "chunks": chunks})
+        except ValueError as error:
+            logger.info("Document rejected during indexing: %s", error)
+            try:
+                get_engine().delete_document(document.id, request.user.id)
+            except Exception:
+                logger.exception("Vector cleanup failed for document %s", document.id)
+            document.file.delete(save=False)
+            document.delete()
+            errors.append(f"{original_name}: {str(error)[:220]}")
+        except Exception:
+            logger.exception("Document indexing failed for document %s", document.id)
+            try:
+                get_engine().delete_document(document.id, request.user.id)
+            except Exception:
+                logger.exception("Vector cleanup failed for document %s", document.id)
+            document.file.delete(save=False)
+            document.delete()
+            errors.append(f"{original_name}: The file could not be indexed. Check that it is valid and text-readable.")
+
+    status_code = 200 if indexed else 400
+    return JsonResponse({"indexed": indexed, "errors": errors}, status=status_code)
+
+
+@require_http_methods(["DELETE"])
+@api_login_required
+def api_delete_document(request, document_id):
+    document = get_object_or_404(Document, id=document_id, owner=request.user)
+    try:
+        get_engine().delete_document(document.id, request.user.id)
+    except Exception:
+        logger.exception("Vector deletion failed for document %s", document.id)
+        return JsonResponse({"error": "The indexed passages could not be removed. Please retry."}, status=503)
+    document.file.delete(save=False)
+    document.delete()
+    return JsonResponse({"message": "Document removed."})
+
+
+@require_http_methods(["GET", "POST"])
+@api_login_required
+def api_conversations(request):
+    if request.method == "GET":
+        rows = Conversation.objects.filter(owner=request.user).values("id", "title", "updated_at")[:60]
+        conversations = [{
+            "id": str(row["id"]),
+            "title": row["title"],
+            "updated_at": row["updated_at"].isoformat(),
+        } for row in rows]
+        return JsonResponse({"conversations": conversations})
+
+    conversation = Conversation.objects.create(owner=request.user)
+    return JsonResponse({"id": str(conversation.id), "title": conversation.title}, status=201)
+
+
+@require_http_methods(["GET", "DELETE"])
+@api_login_required
+def api_conversation_detail(request, conversation_id):
+    conversation = get_object_or_404(Conversation, id=conversation_id, owner=request.user)
+    if request.method == "DELETE":
+        conversation.delete()
+        return JsonResponse({"message": "Conversation deleted."})
+
+    messages_data = list(conversation.messages.values("role", "content", "sources", "created_at"))
+    for item in messages_data:
+        item["created_at"] = item["created_at"].isoformat()
+    return JsonResponse({
+        "id": str(conversation.id),
+        "title": conversation.title,
+        "messages": messages_data,
+    })
+
+
+@require_POST
+@api_login_required
+def api_chat(request):
+    try:
+        payload = read_json(request)
+        question = str(payload.get("question", "")).strip()
+        if not question:
+            return JsonResponse({"error": "Write a question first."}, status=400)
+        if len(question) > 5000:
+            return JsonResponse({"error": "Keep each question under 5,000 characters."}, status=400)
+
+        conversation_id = payload.get("conversation_id")
+        if conversation_id:
+            conversation = get_object_or_404(Conversation, id=conversation_id, owner=request.user)
+        else:
+            conversation = Conversation.objects.create(owner=request.user)
+
+        previous_messages = list(
+            conversation.messages.order_by("-created_at").values("role", "content")[:6]
+        )
+        previous_messages.reverse()
+        Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
+
+        try:
+            top_k = max(1, min(int(payload.get("top_k", 4)), 8))
+        except (TypeError, ValueError):
+            top_k = 4
+
+        result = get_engine().ask(
+            user_id=request.user.id,
+            question=question,
+            top_k=top_k,
+            history=previous_messages,
+        )
+        Message.objects.create(
+            conversation=conversation,
+            role=Message.Role.ASSISTANT,
+            content=result["answer"],
+            sources=result.get("sources", []),
+        )
+        if conversation.title == "New conversation":
+            conversation.title = question[:96].strip() or "New conversation"
+        conversation.save(update_fields=["title", "updated_at"])
+
+        return JsonResponse({
+            "conversation_id": str(conversation.id),
+            "title": conversation.title,
+            "answer": result["answer"],
+            "sources": result.get("sources", []),
+        })
+    except Http404:
+        return JsonResponse({"error": "That conversation could not be found."}, status=404)
+    except ValueError as error:
+        return JsonResponse({"error": str(error)}, status=400)
+    except Exception:
+        logger.exception("Chat generation failed for user %s", request.user.id)
+        return JsonResponse({
+            "error": "I couldn't complete that response. The language model may be unavailable; check its connection and try again."
+        }, status=503)

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Sign in | Folio{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<main class="auth-layout">
+  <section class="auth-story"><a class="brand auth-brand" href="{% url 'login' %}"><span class="brand-mark">f.</span><span class="brand-copy"><strong>folio</strong><small>your document workspace</small></span></a><div class="auth-story-copy"><div class="welcome-kicker">LESS SEARCHING. MORE UNDERSTANDING.</div><h1>Make room for<br><em>the thinking.</em></h1><p>Your documents hold the details. Folio helps you bring them together, ask better questions, and get to the useful part faster.</p></div><div class="auth-story-foot">A private space for the work behind the work.</div></section>
+  <section class="auth-form-panel"><div class="auth-form-wrap"><div class="mobile-brand"><span class="brand-mark">f.</span><strong>folio</strong></div><div class="form-eyebrow">WELCOME BACK</div><h2>Sign in to Folio</h2><p class="form-intro">Pick up where your documents left off.</p>
+    <form method="post" class="auth-form">{% csrf_token %}
+      {% if request.GET.next %}<input type="hidden" name="next" value="{{ request.GET.next }}">{% endif %}
+      {% if form.non_field_errors %}<div class="form-errors">{{ form.non_field_errors }}</div>{% endif %}
+      <label for="id_username">Username</label>{{ form.username }}{% if form.username.errors %}<div class="field-error">{{ form.username.errors|striptags }}</div>{% endif %}
+      <label for="id_password">Password</label>{{ form.password }}{% if form.password.errors %}<div class="field-error">{{ form.password.errors|striptags }}</div>{% endif %}
+      <button class="auth-submit" type="submit">Sign in <span>→</span></button>
+    </form>
+    <p class="auth-switch">New to Folio? <a href="{% url 'signup' %}">Create an account</a></p>
+  </div></section>
+</main>
+{% endblock %}
