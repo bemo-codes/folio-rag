@@ -48,7 +48,7 @@ For these prompts, [the evidence check](assistant/services/evidence.py) accepts 
 Install Python 3.11 with the Python launcher and [Ollama for Windows](https://ollama.com/download/windows). Open Ollama once. Clone or extract the project to a writable folder, then double-click **Start-Folio.cmd** beside manage.py. For a fresh checkout with Git installed, run these commands in CMD.
 
 ```cmd
-git clone --branch feature/folio-v2 https://github.com/bemo-codes/folio-rag.git
+git clone --branch main https://github.com/bemo-codes/folio-rag.git
 cd folio-rag
 Start-Folio.cmd
 ```
