@@ -9,6 +9,7 @@ from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm
+from django.core import signing
 from django.db import transaction
 from django.http import Http404, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -232,7 +233,7 @@ def api_conversations(request):
     return JsonResponse({"id": str(conversation.id), "title": conversation.title}, status=201)
 
 
-@require_http_methods(["GET", "DELETE"])
+@require_http_methods(["GET", "DELETE", "PATCH"])
 @api_login_required
 def api_conversation_detail(request, conversation_id):
     conversation = get_object_or_404(Conversation, id=conversation_id, owner=request.user)
@@ -240,7 +241,30 @@ def api_conversation_detail(request, conversation_id):
         conversation.delete()
         return JsonResponse({"message": "Conversation deleted."})
 
-    messages_data = list(conversation.messages.values("role", "content", "sources", "created_at"))
+    if request.method == "PATCH":
+        try:
+            payload = read_json(request)
+        except ValueError:
+            return JsonResponse({"error": "Invalid JSON."}, status=400)
+        if isinstance(payload, dict) and "accept_retry" in payload:
+            try:
+                ticket = payload["accept_retry"]
+                if not isinstance(ticket, str):
+                    raise ValueError
+                data = signing.loads(ticket, salt="folio.retry", max_age=300)
+                if data["chat"] != str(conversation.pk) or data["owner"] != request.user.pk:
+                    raise Http404
+                return JsonResponse(save_turn(conversation, None, data["answer"], data["sources"], data["retry"]))
+            except (signing.BadSignature, ValueError):
+                return JsonResponse({"error": "This reply expired or the chat changed. Reload and retry."}, status=409)
+        title = payload.get("title") if isinstance(payload, dict) else None
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 100:
+            return JsonResponse({"error": "Use a title between 1 and 100 characters."}, status=400)
+        conversation.title = " ".join(title.split())
+        conversation.save(update_fields=["title", "updated_at"])
+        return JsonResponse({"title": conversation.title})
+
+    messages_data = list(conversation.messages.values("id", "role", "content", "sources", "created_at"))
     for item in messages_data:
         item["created_at"] = item["created_at"].isoformat()
     return JsonResponse({
@@ -268,21 +292,35 @@ def api_chat(request):
             count = Document.objects.filter(owner=request.user, status=Document.Status.READY, pk__in=selected).count()
             if count != len(selected):
                 return JsonResponse({"error": "A selected document is unavailable."}, status=404)
-        question = str(payload.get("question", "")).strip()
-        if not question:
-            return JsonResponse({"error": "Write a question first."}, status=400)
-        if len(question) > 5000:
-            return JsonResponse({"error": "Keep each question under 5,000 characters."}, status=400)
-
         conversation_id = payload.get("conversation_id")
         if conversation_id:
-            conversation = get_object_or_404(Conversation, id=conversation_id, owner=request.user)
+            try:
+                pk = UUID(str(conversation_id))
+            except ValueError:
+                raise Http404
+            conversation = get_object_or_404(Conversation, pk=pk, owner=request.user)
         else:
             conversation = Conversation(owner=request.user)
 
+        retry = payload.get("regenerate_id")
         previous_messages = list(
-            conversation.messages.order_by("-created_at", "-id").values("role", "content", "sources")[:6]
+            conversation.messages.order_by("-created_at", "-id").values("id", "role", "content", "sources")[:8]
         ) if conversation_id else []
+        if retry is not None:
+            if (type(retry) is not int or len(previous_messages) < 2
+                    or previous_messages[0]["id"] != retry
+                    or previous_messages[0]["role"] != Message.Role.ASSISTANT
+                    or previous_messages[1]["role"] != Message.Role.USER):
+                return JsonResponse({"error": "Reload the conversation and retry its latest answer."}, status=409)
+            question = previous_messages[1]["content"]
+            previous_messages = previous_messages[2:]
+        else:
+            question = payload.get("question")
+            if not isinstance(question, str) or not question.strip() or len(question) > 5000:
+                return JsonResponse({"error": "Write a question of up to 5,000 characters."}, status=400)
+            question = question.strip()
+            previous_messages = previous_messages[:6]
+
         # Stop at the last answer that relied on a source outside the current selection.
         if selected is not None:
             for index, item in enumerate(previous_messages):
@@ -301,14 +339,14 @@ def api_chat(request):
                        history=previous_messages, document_ids=selected)
         if payload.get("stream") is True:
             response = StreamingHttpResponse(
-                stream_reply(conversation, options), content_type="application/x-ndjson"
+                stream_reply(conversation, options, retry), content_type="application/x-ndjson"
             )
             response["Cache-Control"] = "no-store, no-transform"
             response["X-Accel-Buffering"] = "no"
             return response
 
         result = get_engine().ask(**options)
-        return JsonResponse(save_turn(conversation, question, result["answer"], result["sources"]))
+        return JsonResponse(save_turn(conversation, question, result["answer"], result["sources"], retry))
     except Http404:
         return JsonResponse({"error": "That conversation could not be found."}, status=404)
     except ValueError as error:
@@ -337,21 +375,31 @@ def api_passage(request, document_id, chunk):
 
 
 @transaction.atomic
-def save_turn(conversation, question, answer, sources):
+def save_turn(conversation, question, answer, sources, retry=None):
     # Defer both messages until generation finishes so interrupted replies stay out of history.
     if conversation._state.adding:
         conversation.save(force_insert=True)
-    if conversation.title == "New conversation":
-        conversation.title = question[:96].strip()
+    else:
+        conversation = Conversation.objects.select_for_update().get(
+            pk=conversation.pk, owner_id=conversation.owner_id
+        )
+    if retry is not None:
+        latest = conversation.messages.order_by("-created_at", "-id").first()
+        if not latest or latest.pk != retry or latest.role != Message.Role.ASSISTANT:
+            raise ValueError("This conversation changed. Reload it and try again.")
+        latest.delete()
+    else:
+        if conversation.title == "New conversation" and not conversation.messages.exists():
+            conversation.title = question[:96].strip()
+        Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
     conversation.save(update_fields=["title", "updated_at"])
-    Message.objects.create(conversation=conversation, role=Message.Role.USER, content=question)
-    Message.objects.create(conversation=conversation, role=Message.Role.ASSISTANT,
-                           content=answer, sources=sources)
-    return {"conversation_id": str(conversation.pk), "title": conversation.title,
+    reply = Message.objects.create(conversation=conversation, role=Message.Role.ASSISTANT,
+                                   content=answer, sources=sources)
+    return {"conversation_id": str(conversation.pk), "title": conversation.title, "message_id": reply.pk,
             "answer": answer, "sources": sources}
 
 
-def stream_reply(conversation, options):
+def stream_reply(conversation, options, retry):
     def event(**fields):
         return json.dumps(fields) + "\n"
 
@@ -368,6 +416,14 @@ def stream_reply(conversation, options):
         answer = "".join(parts).strip()
         if not answer:
             raise RuntimeError("Empty model reply")
+        if retry is not None:
+            # A closed browser stream does not necessarily interrupt the server generator.
+            # Only commit after the browser acknowledges receipt of the complete reply.
+            ticket = signing.dumps({"owner": conversation.owner_id, "chat": str(conversation.pk),
+                                    "retry": retry, "answer": answer, "sources": result["sources"]},
+                                   salt="folio.retry")
+            yield event(done=True, ticket=ticket)
+            return
         saved = save_turn(conversation, options["question"], answer, result["sources"])
         yield event(done=True, **saved)
     except Exception:

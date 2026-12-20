@@ -18,6 +18,80 @@ const newChatButton = document.getElementById("new-chat-button");
 
 let activeConversationId = null;
 let busy = false;
+const toolsButton = document.getElementById("chat-tools");
+const optionsDialog = document.getElementById("options");
+const titleInput = document.getElementById("chat-title");
+const toolsError = document.getElementById("tools-error");
+
+toolsButton.onclick = () => {
+  toolsError.textContent = "";
+  titleInput.value = activeTitle.textContent;
+  optionsDialog.showModal();
+  titleInput.select();
+};
+document.getElementById("close-tools").onclick = () => optionsDialog.close();
+document.getElementById("rename-form").onsubmit = async event => {
+  event.preventDefault();
+  const id = activeConversationId;
+  try {
+    const data = await api("/api/conversations/" + id + "/", {
+      method: "PATCH",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({title: titleInput.value.trim()}),
+    });
+    if (activeConversationId !== id) return;
+    activeTitle.textContent = data.title;
+    await refreshConversations(id);
+    optionsDialog.close();
+  } catch (error) {
+    toolsError.textContent = error.message;
+  }
+};
+
+// Keep uploaded names and model text literal in third-party Markdown viewers.
+function exportText(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/[\[\]\\]/g, "\\$&");
+}
+
+document.getElementById("export-chat").onclick = async () => {
+  try {
+    const chat = await api("/api/conversations/" + activeConversationId + "/");
+    const lines = ["# " + exportText(chat.title)];
+    for (const message of chat.messages) {
+      lines.push("", message.role === "user" ? "## You" : "## Folio", "", exportText(message.content));
+      if (message.sources.length) {
+        lines.push("", "### Retrieved passages", "");
+        for (const source of message.sources) {
+          lines.push("- " + exportText("[" + source.tag + "] " + source.name + " · passage " + (source.chunk + 1)));
+        }
+      }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], {type:"text/markdown;charset=utf-8"}));
+    link.download = "Folio-" + chat.title.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 65) + ".md";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    optionsDialog.close();
+  } catch (error) {
+    toolsError.textContent = error.message;
+  }
+};
+
+function offerRetry(row, id) {
+  chatArea.querySelector(".regenerate")?.remove();
+  if (!id) return;
+  const button = document.createElement("button");
+  button.className = "regenerate";
+  button.textContent = "Regenerate";
+  button.onclick = () => {
+    if (!busy && window.confirm("Replace this answer using the currently selected sources?")) {
+      sendQuestion({row, id});
+    }
+  };
+  row.querySelector(".message-body").append(button);
+}
+
 
 const workspace = document.getElementById("workspace");
 const narrow = matchMedia("(max-width:1000px)");
@@ -422,6 +496,7 @@ async function createConversation() {
   closeDrawer();
   activeConversationId = null;
   activeTitle.textContent = "New conversation";
+  toolsButton.hidden = true;
   clearChat();
   questionInput.value = "";
   questionInput.focus();
@@ -434,12 +509,16 @@ async function loadConversation(id) {
     const data = await api(`/api/conversations/${encodeURIComponent(id)}/`);
     activeConversationId = data.id;
     activeTitle.textContent = data.title;
+    toolsButton.hidden = false;
     clearChat();
     if (!data.messages.length) {
       welcomeState.hidden = false;
     } else {
       welcomeState.hidden = true;
-      data.messages.forEach(message => addMessage(message.role, message.content, message.sources || []));
+      data.messages.forEach((message, index) => {
+        const row = addMessage(message.role, message.content, message.sources || []);
+        if (index === data.messages.length - 1 && message.role === "assistant") offerRetry(row, message.id);
+      });
     }
     await refreshConversations(activeConversationId);
   } catch (error) {
@@ -481,10 +560,14 @@ fileInput.addEventListener("change", event => uploadFiles(event.target.files));
 }));
 uploadZone.addEventListener("drop", event => uploadFiles(event.dataTransfer.files));
 
-chatForm.addEventListener("submit", async event => {
+chatForm.addEventListener("submit", event => {
   event.preventDefault();
+  sendQuestion();
+});
+
+async function sendQuestion(retry = null) {
   const question = questionInput.value.trim();
-  if (!question || busy) return;
+  if ((!retry && !question) || busy) return;
   const documentIds = ready.filter(id => !excluded.has(id));
   if (!documentIds.length) {
     openPanel("library");
@@ -492,6 +575,7 @@ chatForm.addEventListener("submit", async event => {
     return;
   }
   busy = true;
+  toolsButton.disabled = true;
   const controller = new AbortController();
   const stop = document.getElementById("stop-button");
   sendButton.hidden = true;
@@ -499,36 +583,52 @@ chatForm.addEventListener("submit", async event => {
   stop.onclick = () => controller.abort();
   questionInput.disabled = true;
   chatArea.querySelectorAll(".typing-row").forEach(row => row.remove());
-  const questionRow = addMessage("user", question);
-  questionInput.value = "";
-  questionInput.style.height = "auto";
+  const questionRow = retry ? null : addMessage("user", question);
+  if (!retry) {
+    questionInput.value = "";
+    questionInput.style.height = "auto";
+  }
   const typing = showTyping();
   try {
-    const result = await streamChat({
-      conversation_id: activeConversationId, question,
+    let result = await streamChat({
+      conversation_id: activeConversationId, question: retry ? undefined : question,
+      regenerate_id: retry?.id,
       top_k: Number(topK.value), document_ids: documentIds,
     }, controller.signal, typing);
+    if (retry) {
+      controller.signal.throwIfAborted();
+      stop.hidden = true;
+      result = await api("/api/conversations/" + activeConversationId + "/", {
+        method: "PATCH", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({accept_retry: result.ticket}),
+      });
+    }
     typing.remove();
-    addMessage("assistant", result.answer, result.sources || []);
+    retry?.row.remove();
+    const row = addMessage("assistant", result.answer, result.sources || []);
+    offerRetry(row, result.message_id);
+    toolsButton.hidden = false;
     activeConversationId = result.conversation_id;
     activeTitle.textContent = result.title;
     refreshConversations(activeConversationId).catch(() => {
       uploadStatus.textContent = "Reload to refresh conversation history.";
     });
   } catch (error) {
-    questionRow.remove();
+    questionRow?.remove();
     typing.textContent = controller.signal.aborted ? "Stopped. Edit your question or send it again." : error.message;
-    questionInput.value = question;
+    if (retry && controller.signal.aborted) typing.textContent = "Stopped. Your previous answer is still here.";
+    if (!retry) questionInput.value = question;
     questionInput.dispatchEvent(new Event("input"));
   } finally {
     busy = false;
+    toolsButton.disabled = false;
     stop.onclick = null;
     stop.hidden = true;
     sendButton.hidden = false;
     questionInput.disabled = false;
     questionInput.focus();
   }
-});
+}
 
 questionInput.addEventListener("input", () => {
   questionInput.style.height = "auto";

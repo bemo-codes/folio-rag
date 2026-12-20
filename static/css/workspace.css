@@ -144,3 +144,14 @@ dialog::backdrop,#scrim {background:#14241560}
 .message-content :is(th,td):first-child {min-width:9rem}
 .message-content td {overflow-wrap:break-word}
 .message-content li>strong:first-child {font-weight:600}
+
+#chat-tools {padding:8px;letter-spacing:2px}
+#chat-tools[hidden] {display:none}
+#options {width:min(92vw,435px)}
+#options h2 {margin:4px 0 24px;font:normal 26px Georgia,serif}
+#chat-title {width:100%;padding:12px;margin:8px 0;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)}
+#tools-error {color:var(--danger);font-size:14px;line-height:1.4}
+#options .actions {justify-content:space-between;flex-wrap:wrap}
+#options .actions button {float:none;width:auto;padding:9px 12px;font-size:14px;border:1px solid var(--line)}
+#options #rename-chat {background:var(--accent);color:var(--on)}
+.copy,.regenerate {display:inline-flex;margin-right:14px;font-size:13px;padding:7px 3px;color:var(--muted)}

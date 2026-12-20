@@ -35,6 +35,7 @@
     <header class="bar">
       <button class="icon" data-toggle="history" aria-label="Show conversations"><svg><use href="#panel"/></svg></button>
       <strong id="active-title">New conversation</strong>
+      <button id="chat-tools" aria-label="Conversation options" title="Conversation options" hidden>•••</button>
       <button class="icon" id="theme" aria-label="Toggle theme"><svg><use href="#moon"/></svg></button>
       <button class="icon" data-toggle="library" aria-label="Show sources"><svg><use href="#book"/></svg></button>
     </header>
@@ -88,6 +89,19 @@
     </div>
   </aside>
 </div>
+<dialog id="options" aria-labelledby="options-heading">
+  <form id="rename-form">
+    <button type="button" id="close-tools" aria-label="Close options">×</button>
+    <h2 id="options-heading">Conversation options</h2>
+    <label for="chat-title">Conversation title</label>
+    <input id="chat-title" required maxlength="100" autocomplete="off">
+    <p id="tools-error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="export-chat">Export Markdown</button>
+      <button id="rename-chat">Save title</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="preview" aria-labelledby="passage-name">
   <form method="dialog"><button aria-label="Close passage">×</button></form>
   <div class="eyebrow" id="passage-label"></div><h2 id="passage-name"></h2><p id="passage-text"></p>
