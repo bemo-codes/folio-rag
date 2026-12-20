@@ -4,6 +4,12 @@ Folio is a full-stack document question-answering app built with **Django**, **C
 
 The interface is intentionally closer to a calm document workspace than a generic chatbot. Answers are written to be direct and readable, use evidence from retrieved passages, and show which document passages informed the response.
 
+## Try the interactive demo
+
+After cloning, open [docs/index.html](docs/index.html) in a browser. Select **Did the pilot meet its targets?** and click a citation to check the answer against the original passage. Deselect **Trial results** and ask again to see how the available evidence changes.
+
+The demo runs offline with three fictional bike-share documents and prewritten answers. It requires no account, Python installation, or model download. To upload your own files and run live retrieval and generation, follow the local setup below.
+
 ## What it does
 
 - User registration, sign-in, and sign-out with Django authentication.
