@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Explore Folio’s citation reader with a fictional campus bike-share study. No account required.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Folio · Interactive demo</title>
+<link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns=%22http%3A//www.w3.org/2000/svg%22%20viewBox=%220%200%2032%2032%22%3E%3Crect%20width=%2232%22%20height=%2232%22%20rx=%228%22%20fill=%22%23a6cdab%22/%3E%3Cg%20fill=%22%2316241c%22%3E%3Cpath%20d=%22M8%2012h5c1-5%204-9%209-9%206%200%206%206%202%206-3%200-2-4-3-4-1.5%200-2%203-3%207h5l-.6%202.5h-5L16%2022c-1%205-3.5%208-8%208-6%200-6-6-2-6%203%200%202%204%203%204%201.3%200%201.7-3%202-5l1.6-8.5H7.4Z%22/%3E%3Ccircle%20cx=%2223%22%20cy=%2223%22%20r=%223%22/%3E%3C/g%3E%3C/svg%3E">
+<style>:root {
+  --paper: #f5f4ef;
+  --paper-deep: #eeede6;
+  --white: #fffefa;
+  --ink: #22251f;
+  --muted: #777b70;
+  --muted-light: #9a9c92;
+  --line: #e5e4dc;
+  --line-dark: #d8d8cf;
+  --sage: #66765e;
+  --sage-dark: #4e6048;
+  --sage-pale: #edf1e9;
+  --danger: #ad5b4c;
+  --shadow: 0 16px 40px rgba(41, 45, 35, .055);
+}
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; }
+button, input, textarea, select { font: inherit; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+:root {
+  --bg:#fbfaf6; --rail:#efefe7; --surface:#fffefa; --ink:#27342c; --muted:#686e64;
+  --line:#dedfd5; --soft:#e5ecdf; --accent:#40614b; --on:#fff; --hover:#e4e6dc;
+}
+:root.dark {
+  color-scheme:dark; --bg:#1c221f; --rail:#171c19; --surface:#252c27; --ink:#ecede4;
+  --muted:#b2bbae; --line:#39453d; --soft:#304339; --accent:#a6cdab; --on:#16241c; --hover:#303933;
+}
+body {background:var(--bg);font-family:"DM Sans","Segoe UI",Arial,sans-serif}
+button,select,textarea {border:0;background:none;color:inherit}
+button:where(:not([hidden])) {display:flex;align-items:center;justify-content:center;gap:9px;padding:0;border-radius:9px}
+button:hover, .conversation-entry:has(.active) {background:var(--hover)}
+button:disabled {opacity:.55;cursor:wait}
+:focus-visible, #upload-zone:focus-within {outline:2px solid var(--accent);outline-offset:2px}
+svg {width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg use {transform:scale(.75)}
+.workspace {display:flex;height:100vh;height:100dvh;overflow:hidden}
+main,aside {min-width:0;display:flex;flex-direction:column}
+main {flex:1}
+aside {width:clamp(222px,18vw,294px);background:var(--rail);border-right:1px solid var(--line);padding:0 16px}
+#library {width:clamp(280px,22vw,360px);background:var(--surface);border:0;border-left:1px solid var(--line)}
+.bar,footer,.actions,.conversation-entry,.document-row,#all-row {display:flex;align-items:center;gap:9px}
+.bar {height:68px;flex:none}
+.bar .icon:first-of-type,footer form {margin-left:auto}
+header.bar {padding:0 24px;border-bottom:1px solid var(--line);color:var(--muted)}
+header.bar button:first-child {margin:0}
+#theme {margin-left:auto}
+.icon {width:34px;height:34px;color:var(--muted);flex:none}
+.wordmark {display:flex;align-items:center;gap:10px;font: bold 28px Georgia,serif;letter-spacing:-1.3px}
+.wordmark i,.message-avatar,footer b {background:var(--accent);color:var(--on);border-radius:10px;display:grid;place-items:center;width:34px;height:34px;font:italic bold 24px Georgia,serif}
+#new-chat-button,#send-button {background:var(--accent);color:var(--on);height:42px;font-weight:600;flex:none}
+#new-chat-button:hover,#send-button:hover {filter:brightness(1.12)}
+#new-chat-button {margin:10px 0 30px}
+.eyebrow {font-size:11px;text-transform:uppercase;letter-spacing:1.3px;font-weight:600;color:var(--muted);margin:0 6px 12px}
+#conversation-list,#document-list,#chat-area {overflow:auto;scrollbar-width:thin;flex:1}
+.conversation-entry {gap:0;border-radius:9px;margin-bottom:3px}
+.conversation-item {flex:1;min-width:0;justify-content:start;padding:12px 7px;font-size:13px}
+.conversation-title,.document-details strong,footer strong,#active-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conversation-icon {font-size:17px;color:var(--accent)}
+.delete-conversation,.remove-document,dialog button {font-size:20px;color:var(--muted);width:28px;height:34px;flex:none}
+.delete-conversation:hover,.remove-document:hover {color:#bf604c}
+footer,.model {border-top:1px solid var(--line);padding:18px 0}
+footer b {font:600 14px Arial;border-radius:50%;color:var(--accent);background:var(--surface);flex:none}
+#document-count,#scope {background:var(--soft);color:var(--accent);border-radius:8px;padding:5px 9px;font-size:12px;font-weight:600}
+#upload-zone {position:relative;display:grid;justify-items:center;gap:6px;border:1px dashed var(--accent);border-radius:14px;background:var(--bg);padding:21px 8px;cursor:pointer;color:var(--accent);text-align:center;margin:10px 0}
+#upload-zone:hover,#upload-zone.drag-over,#upload-zone.uploading {background:var(--soft)}
+#file-input {position:absolute;width:1px;height:1px;opacity:0}
+#upload-status {font-size:12px;color:var(--accent);overflow-wrap:anywhere;max-height:15vh;overflow:auto}
+#all-row {padding:16px 0 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:13px}
+input[type=checkbox] {accent-color:var(--accent);width:16px;height:16px;cursor:pointer;flex:none}
+.document-row {padding:14px 0;border-bottom:1px solid var(--line);gap:6px}
+.document-details {flex:1;min-width:0;font-size:13px}
+.document-details strong,small {display:block}
+small,.side-empty {font-size:12px;line-height:1.55;color:var(--muted)}
+.side-empty {padding:15px 6px}
+.model {font-size:13px}
+.model small {margin-top:7px}
+.connected {display:inline-block;background:#71976a;width:8px;height:8px;border-radius:50%;margin-right:8px}
+#chat-area {display:flex;flex-direction:column;padding:24px clamp(16px,3vw,54px);gap:26px;scroll-padding:18px}
+#chat-area>* {flex:none;width:min(100%,760px);margin-inline:auto}
+#welcome-state {text-align:center;margin:auto}
+.art {width:180px;height:auto;stroke-width:1.35;color:var(--accent)}
+h1 {font:500 clamp(34px,3.6vw,62px)/1.12 "Newsreader",Georgia,serif;letter-spacing:-1.6px;margin:18px 0 12px}
+em,.prompt-card svg {color:var(--accent)}
+#welcome-hint {color:var(--muted);line-height:1.5;margin:0 auto 26px;font-size:15px}
+.prompts {display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.prompt-card,.source-chip {background:var(--surface);border:1px solid var(--line);padding:12px 15px;font-size:13px;font-weight:500}
+.prompt-card:hover,.source-chip:hover {border-color:var(--accent);background:var(--soft)}
+#dock {width:min(calc(100% - 6vw),760px);margin:0 auto 16px;text-align:center}
+#chat-form {background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px;box-shadow:0 5px 22px #21321f09;margin-bottom:10px}
+#chat-form:focus-within {border-color:var(--accent)}
+textarea {display:block;width:100%;resize:none;outline:none!important;font-size:16px;line-height:1.5;padding:0 4px;margin-bottom:20px}
+.actions {color:var(--muted);font-size:12px}
+.actions label {margin-left:auto}
+select {cursor:pointer}
+select option {background:var(--surface)}
+#send-button {height:36px;width:36px;border-radius:50%}
+.message-row {display:flex;align-items:flex-start;gap:14px;overflow-wrap:anywhere}
+.message-avatar {flex:none}
+.message-body {min-width:0;line-height:1.7;font-size:16px}
+.message-meta {font-size:14px;margin-bottom:6px}
+.message-content {white-space:pre-wrap}
+.message-content code {background:var(--soft);border-radius:5px;padding:2px 4px}
+.user {justify-content:flex-end}
+.user .message-avatar,.user .message-meta {display:none}
+.user .message-body {padding:12px 17px;border-radius:18px 18px 4px;background:var(--soft);max-width:90%}
+.message-sources {display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.source-chip {font-size:12px;padding:6px 10px;color:var(--accent);text-align:left;max-width:100%;overflow-wrap:anywhere}
+.copy,.typing-row {font-size:13px;color:var(--muted);padding:7px 0;margin-top:6px}
+dialog {background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:18px;width:min(92%,560px);padding:24px;overflow-wrap:anywhere}
+dialog button {float:right}
+dialog p {line-height:1.75;white-space:pre-wrap;font:18px/1.7 Georgia,serif}
+dialog::backdrop,#scrim {background:#14241560}
+#scrim,header [data-toggle] {display:none}
+@media(min-width:1001px) {
+  .hide-history #history,.hide-library #library {display:none}
+  .hide-history header [data-toggle=history],.hide-library header [data-toggle=library] {display:flex}
+}
+@media(max-width:1000px) {
+  aside {display:none;position:fixed;inset:0 auto 0 0;z-index:2;width:min(86vw,320px)}
+  #library {left:auto;right:0;width:min(90vw,340px)}
+  .open-history #history,.open-library #library,header [data-toggle] {display:flex}
+  .open-history #scrim,.open-library #scrim {display:block;position:fixed;inset:0;border-radius:0;z-index:1}
+  header.bar {height:56px;padding:0 12px}
+}
+@media(max-width:540px) {
+  .art {width:132px}
+  .prompts {gap:6px}
+  .prompt-card {padding:10px 7px;font-size:12px;gap:4px}
+  .prompt-card svg,.actions label,.message-avatar {display:none}
+  .message-body {font-size:15px}
+  #dock small {font-size:10px}
+  #chat-form {padding:12px}
+  #scope {margin-right:auto}
+  #dock {margin-bottom:10px}
+  h1 {font-size:32px}
+}
+
+/* Answer formatting and source reader */
+#send-button[hidden], #stop-button[hidden] {display:none}
+#stop-button {background:var(--accent);color:var(--on);padding:10px 12px}
+.typing-row {white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.7}
+.message-content :is(p,h3,ol,ul) {margin:0 0 .7em}
+.message-content h3 {font-size:1.07em}
+.message-content :is(ul,ol) {padding-left:1.4em}
+.message-content li+li {margin-top:.36em}
+.message-content li::marker {color:var(--accent)}
+.message-content pre,.table-wrap {overflow:auto;max-width:100%;margin:12px 0}
+.message-content pre {padding:14px;background:var(--rail);border-radius:10px;font-size:14px}
+.message-content table {border-collapse:collapse;font-size:14px}
+.message-content :is(th,td) {border:1px solid var(--line);text-align:left;padding:7px 10px}
+.message-content th,.inline-source {background:var(--soft);color:var(--accent)}
+.inline-source {display:inline-block;padding:1px 6px;font-size:.8em;font-weight:600}
+.inline-source:hover {text-decoration:underline}
+#preview {margin:0 0 0 auto;width:min(100%,510px);max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;padding:26px}
+#preview form {position:sticky;top:0;z-index:1}
+#preview button {background:var(--soft);color:var(--ink);width:34px}
+#passage-name {font-size:16px;line-height:1.5;padding-right:38px;overflow-wrap:break-word}
+#passage-text {border-top:1px solid var(--line);padding-top:18px;font-size:17px;line-height:1.75}
+
+/* Keep short column headers intact and scroll wide tables within the answer. */
+.message-content table {width:100%;overflow-wrap:normal}
+.message-content :is(th,td) {min-width:8rem;vertical-align:top;word-break:normal}
+.message-content :is(th,td):first-child {min-width:9rem}
+.message-content td {overflow-wrap:break-word}
+.message-content li>strong:first-child {font-weight:600}
+
+#chat-tools {flex:none;min-width:40px;min-height:40px;padding:8px;letter-spacing:2px}
+#chat-tools[hidden] {display:none}
+#options {width:min(92vw,435px)}
+#options h2 {margin:4px 0 24px;font:normal 26px Georgia,serif}
+#chat-title {width:100%;padding:12px;margin:8px 0;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)}
+#tools-error {color:var(--danger);font-size:14px;line-height:1.4}
+#options .actions {justify-content:space-between;flex-wrap:wrap}
+#options .actions button {float:none;width:auto;padding:9px 12px;font-size:14px;border:1px solid var(--line)}
+#options #rename-chat {background:var(--accent);color:var(--on)}
+.copy,.regenerate {display:inline-flex;margin-right:14px;font-size:13px;padding:7px 3px;color:var(--muted)}
+.badge {background:var(--soft);color:var(--accent);padding:5px 10px;border-radius:18px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
+.study {background:var(--soft);border-radius:14px;padding:19px;margin:8px 0}
+.study h2 {font:normal 28px Georgia,serif;margin:4px 0 7px}
+.study .eyebrow {margin:0;color:var(--accent)}
+.study small {color:var(--ink)}
+.document-details {display:block;text-align:left;padding:7px;line-height:1.6}
+#all-row,.document-row input {cursor:pointer}
+#reset {padding:12px;color:var(--muted)}
+.actions a {margin-left:auto;font-size:13px;font-weight:600;color:var(--accent)}
+.actions a:hover {text-decoration:underline}
+#welcome-hint {max-width:430px}
+#prompts {max-width:470px;margin:auto;display:grid;text-align:left}
+.prompt-card {justify-content:start;gap:13px;text-align:left;line-height:1.4}
+.prompt-card::after {content:'↗';margin-left:auto;color:var(--accent)}
+#follow:not([hidden]) {display:flex;gap:7px;margin-bottom:10px;flex-wrap:wrap}
+#follow button {font-size:12px;padding:7px 10px;border:1px solid var(--line)}
+#notice {font-weight:500;color:var(--muted)}
+#stop-button {margin-left:6px}
+#send-button {margin-left:4px}
+#passage-text {font:16px/1.7 Georgia,serif}
+#passage-text mark {background:var(--soft);color:var(--ink)}
+#history .active {background:var(--hover)}
+#new-chat-button:disabled {opacity:.6}
+#history footer strong {font-size:13px}
+@media(max-width:540px){
+ #follow button {font-size:11px;padding:6px}
+ #prompts .prompt-card {padding:11px 12px}
+ #welcome-hint {font-size:14px;margin-bottom:14px}
+ #notice {font-size:11px}
+ .actions a {font-size:12px}
+ #chat-area {padding:16px}
+}
+</style></head>
+<body class="workspace-page">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <path id="panel" d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/>
+    <path id="book" d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/>
+    <path id="plus" d="M5 12h14M12 5v14"/>
+    <path id="moon" d="M20 15A9 9 0 0 1 9 4a8.7 8.7 0 1 0 11 11Z"/>
+    <path id="sun" d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>
+    <path id="upload" d="M12 16V3M6 9l6-6 6 6M4 15v5h16v-5"/>
+    <path id="arrow" d="M12 20V4M5 11l7-7 7 7"/>
+    <path id="logout" d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/>
+    <path id="lines" d="M4 5h16M4 10h12M4 15h16M4 20h9"/>
+    <path id="search" d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/>
+    <path id="compare" d="M3 7h17l-4-4m5 14H4l4 4"/>
+    <path id="clip" d="M8 12l7-7a4 4 0 0 1 6 6L11 21a6 6 0 0 1-8-9L13 2m-4 9-3 3a2.5 2.5 0 0 0 4 3l8-8"/>
+  </defs>
+</svg>
+<div class="workspace" id="workspace">
+  <button id="scrim" aria-label="Close panel"></button>
+  <aside id="history" aria-label="Conversation history">
+    <div class="bar"><a href="./index.html" class="wordmark"><i>f.</i>folio</a><button class="icon" data-toggle="history" aria-label="Hide conversations"><svg><use href="#panel"/></svg></button></div>
+    <button id="new-chat-button"><svg><use href="#plus"/></svg>New conversation</button>
+    <div class="eyebrow">Session history</div>
+    <div id="conversation-list"></div>
+
+    <button id="reset">Reset demo</button>
+    <footer><b>SK</b><div><strong>Shivam Kurlekar</strong><small>Project author</small></div></footer>
+  </aside>
+  <main>
+    <header class="bar">
+      <button class="icon" data-toggle="history" aria-label="Show conversations"><svg><use href="#panel"/></svg></button>
+      <strong id="active-title">Bike-share pilot</strong>
+      <span class="badge">Demo</span>
+      <button class="icon" id="theme" aria-label="Toggle theme"><svg><use href="#moon"/></svg></button>
+      <button class="icon" data-toggle="library" aria-label="Show sources"><svg><use href="#book"/></svg></button>
+    </header>
+    <div id="chat-area" aria-live="polite">
+      <section id="welcome-state">
+        <svg class="art" viewBox="0 0 200 102" aria-hidden="true">
+          <circle cx="101" cy="49" r="39" fill="var(--soft)" stroke="none"/>
+          <circle cx="103" cy="36" r="14" fill="#e2ae6f" stroke="none"/>
+          <path d="M25 86h150M36 90h26m78 0h21M50 83Q27 65 34 47q13 4 16 36m0 0Q19 79 17 64q15-1 33 19M148 83q17-24 29-22-1 16-29 22m4-6q1-31 13-37 5 16-13 37"/>
+          <path d="M49 52q27-4 51 13 24-17 51-13l9 32q-30-3-60 6-30-9-60-6Z" fill="var(--accent)"/>
+          <path d="M53 47q26 0 47 15 21-15 47-15l9 34q-31-3-56 7-25-10-56-7Z" fill="var(--surface)"/>
+          <path d="M59 40q27 2 41 20 14-18 41-20l9 35q-30-1-50 12-20-13-50-12Z" fill="var(--surface)"/>
+          <path d="M100 60v27m-35-36q15 3 27 13m-29-7q16 3 28 12m-30-6q16 2 28 10m46-22q-15 3-27 13m29-7q-16 3-28 12m30-6q-16 2-28 10" opacity=".65"/>
+          <path d="M48 15q0 9 7 9-7 0-7 9 0-9-7-9 7 0 7-9Zm101 3v10m-5-5h10M70 9v6m-3-3h6"/>
+        </svg>
+
+        <h1>Did the pilot <em>work?</em></h1>
+        <p id="welcome-hint">Explore a fictional campus bike-share trial. Pick a question, then open a citation to check the evidence.</p>
+        <div class="prompts" id="prompts"></div>
+      </section>
+    </div>
+    <div id="dock">
+      <div id="follow" hidden></div>
+      <form id="chat-form">
+        <textarea id="question-input" aria-label="Question" rows="1" maxlength="400" placeholder="Ask about rides, costs or rider feedback…" required></textarea>
+        <div class="actions">
+          <button type="button" id="scope">3 sources</button>
+          <a href="https://github.com/bemo-codes/folio-rag" target="_blank" rel="noopener">View GitHub ↗</a>
+          <button id="stop-button" type="button" hidden>■ Stop</button>
+          <button id="send-button" aria-label="Send question"><svg><use href="#arrow"/></svg></button>
+        </div>
+      </form>
+      <small id="notice" role="status">Interactive demo · Prewritten answers · No live AI or uploads</small>
+    </div>
+  </main>
+  <aside id="library" aria-label="Sources">
+    <div class="bar"><svg><use href="#book"/></svg><strong>Sources</strong><span id="document-count">3</span><button class="icon" data-toggle="library" aria-label="Hide sources"><svg style="transform:scaleX(-1)"><use href="#panel"/></svg></button></div>
+
+    <section class="study"><div class="eyebrow">Sample library</div><h2>Campus Loop</h2>
+      <small>Four weeks · Three stations · 40 bikes</small>
+    </section>
+    <label id="all-row"><input type="checkbox" id="all" checked>All sources</label>
+    <div id="document-list"></div>
+    <div class="model"><strong>Try changing the evidence</strong>
+      <small>Uncheck the results and ask about ridership again. Open any filename to read its sample text.</small>
+    </div>
+  </aside>
+</div>
+<dialog id="preview" aria-labelledby="passage-name">
+  <form method="dialog"><button aria-label="Close passage">×</button></form>
+  <div class="eyebrow" id="passage-label"></div><h2 id="passage-name"></h2><p id="passage-text"></p>
+</dialog>
+<script>
+const documentList = document.getElementById("document-list");
+const documentCount = document.getElementById("document-count");
+const conversationList = document.getElementById("conversation-list");
+const chatForm = document.getElementById("chat-form");
+const questionInput = document.getElementById("question-input");
+const sendButton = document.getElementById("send-button");
+const chatArea = document.getElementById("chat-area");
+const activeTitle = document.getElementById("active-title");
+const welcomeState = document.getElementById("welcome-state");
+const welcomeHint = document.getElementById("welcome-hint");
+const newChatButton = document.getElementById("new-chat-button");
+
+const workspace = document.getElementById("workspace");
+const narrow = matchMedia("(max-width:1000px)");
+const all = document.getElementById("all");
+const scope = document.getElementById("scope");
+const theme = document.getElementById("theme");
+const preview = document.getElementById("preview");
+let returnFocus;
+function closeDrawer() {
+  workspace.classList.remove("open-library", "open-history");
+  document.querySelectorAll("aside, main").forEach(panel => panel.inert = false);
+  returnFocus?.focus();
+  returnFocus = null;
+}
+
+function openPanel(id) {
+  if (!narrow.matches) {
+    workspace.classList.remove("hide-" + id);
+    return;
+  }
+  if (!workspace.classList.contains("open-" + id)) returnFocus = document.activeElement;
+  workspace.classList.add("open-" + id);
+  document.querySelectorAll("aside, main").forEach(panel => panel.inert = panel.id !== id);
+  document.querySelector("#" + id + " .icon").focus();
+}
+
+document.querySelectorAll("[data-toggle]").forEach(button => {
+  button.onclick = () => {
+    const id = button.dataset.toggle;
+    if (narrow.matches) {
+      if (button.closest("aside")) closeDrawer();
+      else openPanel(id);
+    } else {
+      workspace.classList.toggle("hide-" + id);
+      const parent = workspace.classList.contains("hide-" + id) ? "header" : "#" + id;
+      document.querySelector(parent + ' [data-toggle="' + id + '"]').focus();
+    }
+  };
+});
+document.getElementById("scrim").onclick = closeDrawer;
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !preview.open) closeDrawer();
+});
+narrow.addEventListener("change", closeDrawer);
+function setTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  theme.querySelector("use").setAttribute("href", dark ? "#sun" : "#moon");
+  theme.title = dark ? "Use light mode" : "Use dark mode";
+}
+try { setTheme(localStorage.getItem("folio-preview-theme") === "dark"); } catch {}
+theme.onclick = () => {
+  const dark = !document.documentElement.classList.contains("dark");
+  setTheme(dark);
+  try { localStorage.setItem("folio-preview-theme", dark ? "dark" : "light"); } catch {}
+};
+
+function formatAnswer(container, content, sources) {
+  function inline(parent, value, nested = false) {
+    const parts = value.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|\[S\d+\])/g);
+    for (const part of parts) {
+      const source = sources.find(item => item.document_id && part === "[" + item.tag + "]");
+      if (source) {
+        const link = document.createElement("button");
+        link.className = "inline-source";
+        link.textContent = part;
+        link.title = source.name + " · passage " + (source.chunk + 1);
+        link.onclick = () => showPassage(source);
+        parent.append(link);
+      } else if (/^\x60[^\x60]+\x60$/.test(part)) {
+        const code = document.createElement("code");
+        code.textContent = part.slice(1, -1);
+        parent.append(code);
+      } else if (!nested && /^\*\*[^*]+\*\*$/.test(part)) {
+        const bold = document.createElement("strong");
+        inline(bold, part.slice(2, -2), true);
+        parent.append(bold);
+      } else parent.append(part);
+    }
+  }
+
+  const lines = content.replace(/\r/g, "").split("\n");
+  const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
+  let list;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    const item = line.match(/^([-*+]|\d+[.)])\s+(.+)/);
+    if (item) {
+      const tag = /^\d/.test(item[1]) ? "ol" : "ul";
+      if (list?.localName !== tag) {
+        list = document.createElement(tag);
+        container.append(list);
+      }
+      inline(list.appendChild(document.createElement("li")), item[2]);
+      continue;
+    }
+    list = null;
+    if (!line) continue;
+    if (/^\x60{3}/.test(line)) {
+      const block = [];
+      while (++i < lines.length && !/^\s*\x60{3}/.test(lines[i])) block.push(lines[i]);
+      const pre = document.createElement("pre");
+      pre.textContent = block.join("\n");
+      container.append(pre);
+    } else if (line.includes("|") && lines[i+1]?.includes("|") &&
+               cells(lines[i+1]).every(cell => /^:?-{3,}:?$/.test(cell))) {
+      const wrap = document.createElement("div");
+      wrap.className = "table-wrap";
+      const table = wrap.appendChild(document.createElement("table"));
+      const row = (value, tag) => {
+        const tr = table.insertRow();
+        cells(value).forEach(cell => inline(tr.appendChild(document.createElement(tag)), cell));
+      };
+      row(line, "th");
+      i++;
+      while (lines[i+1]?.includes("|")) row(lines[++i], "td");
+      container.append(wrap);
+    } else {
+      const heading = line.match(/^#{1,6}\s+(.+)/);
+      inline(container.appendChild(document.createElement(heading ? "h3" : "p")), heading ? heading[1] : line);
+    }
+  }
+}
+
+function clearChat() {
+  chatArea.innerHTML = "";
+  welcomeState.hidden = false;
+  chatArea.append(welcomeState);
+}
+
+function addMessage(role, content, sources = []) {
+  welcomeState.hidden = true;
+  const row = document.createElement("article");
+  row.className = `message-row ${role}`;
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar";
+  avatar.textContent = role === "user" ? "Y" : "f.";
+  const body = document.createElement("div");
+  body.className = "message-body";
+  const meta = document.createElement("div");
+  meta.className = "message-meta";
+  const author = document.createElement("strong");
+  author.textContent = role === "user" ? "You" : "Folio";
+  meta.append(author);
+  const bubble = document.createElement("div");
+  bubble.className = "message-content";
+  if (role === "assistant") formatAnswer(bubble, content, sources);
+  else bubble.textContent = content;
+  body.append(meta, bubble);
+
+  if (sources.length) {
+    const sourceRow = document.createElement("div");
+    sourceRow.className = "message-sources";
+    sources.forEach(source => {
+      const chip = document.createElement(source.document_id ? "button" : "span");
+      if (source.document_id) chip.onclick = () => showPassage(source);
+      chip.className = "source-chip";
+      chip.textContent = `[${source.tag || "S"}] ${source.name} · passage ${Number(source.chunk || 0) + 1}`;
+      chip.title = chip.textContent;
+      sourceRow.append(chip);
+    });
+    body.append(sourceRow);
+  }
+  if (role === "assistant") {
+    const copy = document.createElement("button");
+    copy.className = "copy";
+    copy.textContent = "Copy answer";
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(content);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Copy unavailable";
+      }
+      setTimeout(() => copy.textContent = "Copy answer", 1800);
+    };
+    body.append(copy);
+  }
+  row.append(avatar, body);
+  chatArea.append(row);
+  chatArea.scrollTop = chatArea.scrollHeight;
+  return row;
+}
+
+// Fictional demo material only. No server, accounts, file access or model calls.
+const samples = [
+  {name:"Pilot brief.pdf", title:"Pilot brief", lines:[
+    "Campus Loop will test 40 shared bicycles for four weeks. Stations will serve the library, the hostel and the main gate. The team set a target of 1,200 completed rides.",
+    "The operating budget is ₹48,000 for the trial. The target is to keep operating costs at or below ₹40 per completed ride. Bicycle purchases are excluded."
+  ]},
+  {name:"Trial results.pdf", title:"Trial results", lines:[
+    "Riders completed 1,440 trips in four weeks. Weekly totals were 270, 330, 390 and 450. The library station accounted for 648 trips, the hostel for 504 and the main gate for 288.",
+    "The accounts team recorded ₹46,080 in operating expenses. Staff cost ₹28,800, maintenance ₹11,520 and redistribution ₹5,760. These totals exclude bicycle purchases."
+  ]},
+  {name:"Rider survey.md", title:"Rider survey", lines:[
+    "Of 100 surveyed riders, 82 said they would use Campus Loop again. The survey only reached people who completed a trip.",
+    "Thirty-six respondents reported empty racks near the hostel before 9 am. The team proposed a morning redistribution run before buying more bikes."
+  ]}
+];
+const questions = [
+  ["Compare","Did the pilot meet its targets?","compare"],
+  ["Ridership","Which station was busiest?","rides"],
+  ["Feedback","What would riders improve?","survey"],
+  ["Missing data","Who manufactured the bikes?","unknown"]
+];
+const selected = new Set([0,1,2]);
+const chats = [];
+let current = null;
+let timer = null;
+const follow = document.getElementById("follow");
+const stop = document.getElementById("stop-button");
+const notice = document.getElementById("notice");
+const disclosure = notice.textContent;
+
+function showPassage(source) {
+  const doc = samples[source.document_id];
+  document.getElementById("passage-name").textContent = doc.name;
+  document.getElementById("passage-label").textContent = source.chunk == null ? "Sample document" : "Passage " + (source.chunk+1);
+  const text = document.getElementById("passage-text");
+  text.replaceChildren();
+  doc.lines.forEach((line, i) => {
+    const span = document.createElement(i === source.chunk ? "mark" : "span");
+    span.textContent = (i+1) + ". " + line;
+    text.append(span, "\n\n");
+  });
+  preview.showModal();
+  preview.scrollTop = 0;
+}
+
+function updateSelection() {
+  all.checked = selected.size === samples.length;
+  all.indeterminate = selected.size > 0 && !all.checked;
+  scope.textContent = selected.size + (selected.size === 1 ? " source" : " sources");
+  notice.textContent = selected.size ? disclosure : "Select a source to continue · Prewritten demo";
+}
+samples.forEach((doc, id) => {
+  const row = document.createElement("div");
+  row.className = "document-row";
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.checked = true;
+  check.setAttribute("aria-label",doc.title);
+  check.onchange = () => {
+    if (check.checked) selected.add(id);
+    else selected.delete(id);
+    updateSelection();
+  };
+  const read = document.createElement("button");
+  read.className = "document-details";
+  read.innerHTML = "<strong></strong><small>2 passages · Read sample ↗</small>";
+  read.querySelector("strong").textContent = doc.name;
+  read.onclick = () => showPassage({document_id:id});
+  row.append(check,read);
+  documentList.append(row);
+});
+all.onchange = () => {
+  const checked = all.checked;
+  documentList.querySelectorAll("input").forEach(input => {
+    input.checked = checked;
+    input.onchange();
+  });
+};
+scope.onclick = () => { openPanel("library"); if (!narrow.matches) all.focus(); };
+
+function answer(kind) {
+  const sources = [];
+  function cite(index, chunk) {
+    const tag = "S" + (sources.length+1);
+    sources.push({tag, document_id:String(index), name:samples[index].name, chunk});
+    return "[" + tag + "]";
+  }
+  const plan = selected.has(0), results = selected.has(1), survey = selected.has(2);
+  let text = "";
+  if (kind === "compare" && plan && results) {
+    text = "Yes. **Campus Loop beat both targets.** Riders took 240 more trips than planned, and each trip cost ₹8 less than the limit.\n\n" +
+      "| Measure | Target | Actual |\n|---|---|---|\n" +
+      "| Rides | 1,200 " + cite(0,0) + " | 1,440 " + cite(1,0) + " |\n" +
+      "| Cost per ride | ₹40 " + cite(0,1) + " | ₹32 " + cite(1,1) + " |\n\n" +
+      "The operating cost was ₹46,080 ÷ 1,440 rides. Bicycle purchases were excluded.";
+  } else if (kind === "compare") {
+    text = "I need both the pilot brief and trial results to compare targets. Select both sources and ask again.";
+  } else if (kind === "rides" && results) {
+    text = "**The library was busiest** with 648 of 1,440 rides (45%). " + cite(1,0) +
+      "\n\n- Library — 648 trips\n- Hostel — 504 trips\n- Main gate — 288 trips";
+  } else if (kind === "cost" && results) {
+    text = "Operating costs totalled **₹46,080** " + cite(1,1) +
+      " across 1,440 rides " + cite(1,0) + ", or **₹32 per trip**.";
+    if (plan) text += " That is ₹1,920 under the ₹48,000 budget. " + cite(0,1);
+  } else if (kind === "cost" && plan) {
+    text = "The budget was **₹48,000**, with a limit of ₹40 per ride. " + cite(0,1) + " Select Trial results for actual costs.";
+  } else if (kind === "survey" && survey) {
+    text = "**Move bikes to the hostel before 9 am.** 36 respondents reported empty racks there. The team suggested trying a morning redistribution run before buying more bikes. " + cite(2,1) +
+      "\n\n82 of 100 respondents would ride again. The survey only included people who completed a trip, so it may miss potential riders who found no bike. " + cite(2,0);
+  } else if (kind === "summary") {
+    if (plan) text += "- The team planned a four-week trial with 40 bikes at three stations. " + cite(0,0) + "\n";
+    if (results) text += "- Riders completed 1,440 trips. Weekly rides rose from 270 to 450. " + cite(1,0) + "\n";
+    if (survey) text += "- Empty hostel racks were a morning problem. The team proposed moving bikes earlier. " + cite(2,1);
+  } else if (kind === "unknown") {
+    text = "I couldn’t verify the manufacturer in the selected passages. The sample documents don’t name a supplier.";
+  } else if (kind === "other") {
+    text = "This preview has prewritten answers. Try asking about the budget, busiest station or rider feedback. For open-ended questions, run Folio locally.";
+  } else {
+    text = "I couldn’t verify that in the selected sources. Try enabling " + (kind === "survey" ? "Rider survey." : "Trial results.");
+  }
+  return {text,sources};
+}
+
+function topic(q) {
+  if (/manufactur|supplier|brand/i.test(q)) return "unknown";
+  if (/target|compar|meet|success|goal/i.test(q)) return "compare";
+  if (/cost|budget|expense|money/i.test(q)) return "cost";
+  if (/survey|feedback|improve|complain|recommend/i.test(q)) return "survey";
+  if (/busiest|ridership|rides|trips|station/i.test(q)) return "rides";
+  if (/summary|summari|overview|what is campus/i.test(q)) return "summary";
+  return "other";
+}
+function historyList() {
+  conversationList.replaceChildren();
+  if (!chats.length) {
+    conversationList.innerHTML = '<div class="side-empty">Questions stay in this tab until you refresh or reset the demo.</div>';
+  }
+  for (const chat of chats) {
+    const btn = document.createElement("button");
+    btn.className = "conversation-item" + (current === chat ? " active" : "");
+    const title = document.createElement("span");
+    title.className = "conversation-title";
+    title.textContent = chat[0].question;
+    btn.append(title);
+    btn.onclick = () => display(chat);
+    conversationList.append(btn);
+  }
+}
+function display(chat) {
+  cancel();
+  closeDrawer();
+  current = chat;
+  clearChat();
+  for (const turn of chat || []) {
+    addMessage("user",turn.question);
+    addMessage("assistant",turn.text,turn.sources);
+  }
+  follow.hidden = !chat;
+  historyList();
+  questionInput.value = "";
+}
+function cancel() {
+  if (timer !== null) {
+    clearInterval(timer);
+    timer = null;
+    stop.hidden = true;
+    sendButton.hidden = false;
+    questionInput.disabled = false;
+    chatArea.querySelectorAll(".pending").forEach(row => row.remove());
+    welcomeState.hidden = !!current;
+    follow.hidden = !current;
+  }
+}
+function ask(question, kind) {
+  if (!question || timer !== null) return;
+  if (!selected.size) { scope.click(); return; }
+  const turn = {question,...answer(kind)};
+  questionInput.value = "";
+  follow.hidden = true;
+  questionInput.disabled = true;
+  stop.hidden = false;
+  sendButton.hidden = true;
+  addMessage("user",question).classList.add("pending");
+  const previewRow = document.createElement("div");
+  previewRow.className = "typing-row pending";
+  chatArea.append(previewRow);
+  let offset = 0;
+  timer = setInterval(() => {
+    offset += matchMedia("(prefers-reduced-motion: reduce)").matches ? turn.text.length : 7;
+    previewRow.textContent = turn.text.slice(0,offset).replace(/[*|#]/g," ");
+    chatArea.scrollTop = chatArea.scrollHeight;
+    if (offset >= turn.text.length) {
+      cancel();
+      if (!current) { current = []; chats.unshift(current); }
+      current.push(turn);
+      addMessage("user",question);
+      addMessage("assistant",turn.text,turn.sources);
+      follow.hidden = false;
+      historyList();
+      chatArea.scrollTop = chatArea.scrollHeight;
+    }
+  },30);
+}
+questions.forEach(([label,question,kind]) => {
+  for (const area of [document.getElementById("prompts"),follow]) {
+    const btn = document.createElement("button");
+    btn.className = "prompt-card";
+    btn.textContent = area === follow ? label : question;
+    btn.onclick = () => ask(question,kind);
+    area.append(btn);
+  }
+});
+chatForm.onsubmit = event => {
+  event.preventDefault();
+  const q = questionInput.value.trim();
+  ask(q,topic(q));
+};
+questionInput.onkeydown = event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    chatForm.requestSubmit();
+  }
+};
+stop.onclick = cancel;
+newChatButton.onclick = () => display(null);
+document.getElementById("reset").onclick = () => {
+  chats.length = 0;
+  all.checked = true;
+  all.onchange();
+  display(null);
+};
+historyList();
+</script>
+</body></html>

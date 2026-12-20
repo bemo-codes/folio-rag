@@ -5,6 +5,8 @@
 ###############################################################################
 
 import logging
+import re
+from contextlib import closing
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +17,8 @@ from docx import Document as WordDocument
 from ollama import Client as OllamaClient
 from openai import OpenAI
 from pypdf import PdfReader
-from sentence_transformers import SentenceTransformer
+from assistant.models import Document
+from .evidence import extract_evidence, requires_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +70,7 @@ class RAGEngine:
         if self.embedding_model is None:
             with self.model_lock:
                 if self.embedding_model is None:
+                    from sentence_transformers import SentenceTransformer
                     self.embedding_model = SentenceTransformer(settings.EMBEDDING_MODEL)
         return self.embedding_model
 
@@ -113,7 +117,7 @@ class RAGEngine:
     # -------------------------------------------------------------------------
     @staticmethod
     def chunk_text(text, chunk_size=1100, overlap=180):
-        text = " ".join(text.split())
+        text = "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
         chunks, start = [], 0
         while start < len(text):
             end = min(start + chunk_size, len(text))
@@ -184,44 +188,88 @@ class RAGEngine:
             self.collection.delete(ids=ids)
         return len(ids)
 
-    # -------------------------------------------------------------------------
-    # Function name: ask
-    # Input: user_id, question, top_k, history
-    # Description: Retrieves passages within one user's library and generates an answer.
-    # Output: Dictionary containing answer and source references
-    # Author: Shivam Ramesh Kurlekar
-    # -------------------------------------------------------------------------
-    def ask(self, user_id, question, top_k=4, history=None):
-        user_scope = {"user_id": {"$eq": str(user_id)}}
-        available_ids = self.collection.get(where=user_scope, include=[]).get("ids") or []
-        if not available_ids:
-            raise ValueError("Your library is empty. Add a document before asking a question.")
+    def passage(self, user_id, document_id, chunk):
+        result = self.collection.get(
+            ids=[f"{document_id}_{chunk}"],
+            where={"$and": [{"user_id": str(user_id)}, {"doc_id": str(document_id)}]},
+            include=["documents"],
+        )
+        return next(iter(result.get("documents") or []), None)
 
-        query_embedding = self.get_embedding_model().encode(
-            question,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
+    @staticmethod
+    def is_overview(question):
+        """Use document order for broad summaries, semantic matches for specific questions."""
+        return bool(re.search(
+            r"\b(?:summari[sz]e|overview of|summary of|explain|describe|what is|what's)\s+"
+            r"(?:(?:this|the|my|these|selected|entire|whole|uploaded|attached|main|ideas|in)\s+)*"
+            r"(?:documents?|files?|pdf|reports?|sources?|résumé|resume|cv)\b"
+            r"(?=\s*(?:$|[.?!,]|about\b|using\b|in detail\b|section by section\b|in \d+\b))",
+            question.strip(), re.I
+        ))
+
+    def overview_passages(self, doc_id, total, limit, scope):
+        count = min(total, limit)
+        if count < 1:
+            return []
+        # Spread the budget across the document, including the opening and ending.
+        positions = [round(i * (total - 1) / max(count - 1, 1)) for i in range(count)]
+        ids = [f"{doc_id}_{i}" for i in positions]
+        result = self.collection.get(ids=ids, where=scope, include=["documents", "metadatas"])
+        by_id = {key: (text, metadata, None) for key, text, metadata in
+                 zip(result["ids"], result["documents"], result["metadatas"])}
+        if set(by_id) != set(ids):
+            raise RuntimeError("Incomplete document index")
+        return [by_id[key] for key in ids]
+
+    def search_passages(self, question, limit, scope):
+        available = self.collection.get(where=scope, include=[], limit=limit)["ids"]
+        if not available:
+            return []
+        vector = self.get_embedding_model().encode(
+            question, convert_to_numpy=True, normalize_embeddings=True,
         ).tolist()
         result = self.collection.query(
-            query_embeddings=[query_embedding],
-            n_results=min(max(1, int(top_k)), 8, len(available_ids)),
-            where=user_scope,
+            query_embeddings=[vector], n_results=len(available), where=scope,
             include=["documents", "metadatas", "distances"],
         )
+        return zip(result["documents"][0], result["metadatas"][0], result["distances"][0])
 
-        documents = (result.get("documents") or [[]])[0]
-        metadatas = (result.get("metadatas") or [[]])[0]
-        distances = (result.get("distances") or [[]])[0]
+    def ask(self, user_id, question, top_k=4, history=None, document_ids=None, stream=False):
+        ready = Document.objects.filter(owner_id=user_id, status=Document.Status.READY)
+        if document_ids is not None:
+            ready = ready.filter(pk__in=document_ids)
+        counts = {str(pk): n for pk, n in ready.values_list("pk", "chunk_count")}
+        allowed = set(counts)
+        if not allowed or (document_ids is not None and allowed != set(document_ids)):
+            raise ValueError("Choose available documents from your library.")
+        user_scope = {"$and": [
+            {"user_id": {"$eq": str(user_id)}},
+            {"doc_id": {"$in": sorted(allowed)}},
+        ]}
+        limit = min(8, max(1, int(top_k)))
+        overview = len(allowed) == 1 and self.is_overview(question)
+        if overview:
+            doc_id = next(iter(allowed))
+            matches = self.overview_passages(doc_id, counts[doc_id], limit, user_scope)
+            history = []  # Earlier generated summaries are not evidence.
+        else:
+            matches = self.search_passages(question, limit, user_scope)
 
-        passages, sources = [], []
-        for index, (chunk, metadata, distance) in enumerate(zip(documents, metadatas, distances)):
+        passages, sources, evidence = [], [], []
+        for chunk, metadata, distance in matches:
+            if not metadata or metadata.get("doc_id") not in allowed or metadata.get("user_id") != str(user_id):
+                raise RuntimeError("Unexpected document ownership")
             if distance is not None and float(distance) > settings.RAG_MAX_DISTANCE:
                 continue
             source_number = len(passages) + 1
             source_name = (metadata or {}).get("source", "Uploaded document")
             chunk_number = int((metadata or {}).get("chunk_index", 0))
             passages.append(f"[S{source_number}] {source_name}, passage {chunk_number + 1}\n{chunk}")
-            sources.append({"tag": f"S{source_number}", "name": source_name, "chunk": chunk_number})
+            sources.append({"tag": f"S{source_number}", "name": source_name, "chunk": chunk_number, "document_id": metadata["doc_id"]})
+            evidence.append((chunk, sources[-1]))
+
+        if requires_evidence(question):
+            return extract_evidence(question, evidence, self.generate)
 
         if not passages:
             return {
@@ -230,9 +278,21 @@ class RAGEngine:
             }
 
         passage_text = "\n\n".join(passages)
+        guidance = ""
+        if overview:
+            guidance = (
+                f"These are {len(passages)} of {counts[doc_id]} passages in document order. "
+                "Identify the document using its opening and headings. Preserve stated roles exactly. "
+                "Do not infer a job title or publications from projects. "
+                "Use only sections supported by the text. Omit unsolicited recommendations. "
+                "If coverage is partial, describe only the available excerpts.\n"
+            )
         prompt = (
             "Use the following retrieved passages to answer the user's question. "
-            "Cite factual statements with the source tags provided. If the passages do not contain the answer, say so.\n\n"
+            f"Answer directly and briefly. {guidance}"
+            "End each supported point with an exact passage tag such as [S1]. "
+            "Numbers like [3] in the original document are bibliography entries, never passage tags. "
+            "Do not guess acronym expansions. Use separate lines for list items.\n\n"
             f"Retrieved passages:\n\n{passage_text}\n\n"
             f"Question: {question}"
         )
@@ -246,42 +306,52 @@ class RAGEngine:
             *history_messages,
             {"role": "user", "content": prompt},
         ]
+        if stream:
+            return {"tokens": self.generate_tokens(messages), "sources": sources}
         answer = self.generate(messages).strip()
         if not answer:
             raise RuntimeError("The language model returned an empty response. Try again.")
         return {"answer": answer, "sources": sources}
 
-    # -------------------------------------------------------------------------
-    # Function name: generate
-    # Input: messages (list)
-    # Description: Calls the configured local or OpenAI-compatible language model.
-    # Output: Generated answer (string)
-    # Author: Shivam Ramesh Kurlekar
-    # -------------------------------------------------------------------------
     def generate(self, messages):
+        return "".join(self.generate_tokens(messages))
+
+    def generate_tokens(self, messages):
+        """Release the upstream response when the browser disconnects."""
         if settings.LLM_PROVIDER == "ollama":
             response = self.ollama.chat(
-                model=settings.OLLAMA_MODEL,
-                messages=messages,
-                options={"temperature": 0.35},
+                model=settings.OLLAMA_MODEL, messages=messages,
+                stream=True, options={"temperature": 0.15},
             )
-            return response.message.content
+            with closing(response):
+                for event in response:
+                    if event.message.content:
+                        yield event.message.content
+                    if event.done:
+                        return
+            raise RuntimeError("Ollama stream ended unexpectedly")
 
         if settings.LLM_PROVIDER == "openai":
             if not settings.OPENAI_API_KEY:
-                raise RuntimeError("OPENAI_API_KEY is missing. Add it to your environment variables.")
-            client_options = {"api_key": settings.OPENAI_API_KEY, "timeout": settings.LLM_TIMEOUT_SECONDS}
-            if settings.OPENAI_BASE_URL:
-                client_options["base_url"] = settings.OPENAI_BASE_URL
-            client = OpenAI(**client_options)
-            response = client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
-                messages=messages,
-                temperature=0.35,
-            )
-            return response.choices[0].message.content or ""
+                raise RuntimeError("Missing hosted provider key")
+            with OpenAI(api_key=settings.OPENAI_API_KEY, base_url=settings.OPENAI_BASE_URL or None,
+                        timeout=settings.LLM_TIMEOUT_SECONDS) as client:
+                with client.chat.completions.create(
+                    model=settings.OPENAI_MODEL, messages=messages, stream=True, temperature=0.15
+                ) as response:
+                    for event in response:
+                        if not event.choices:
+                            continue
+                        choice = event.choices[0]
+                        if choice.delta.content:
+                            yield choice.delta.content
+                        if choice.finish_reason is not None:
+                            if choice.finish_reason != "stop":
+                                raise RuntimeError("Incomplete hosted response")
+                            return
+            raise RuntimeError("Hosted stream ended unexpectedly")
 
-        raise RuntimeError("Unknown LLM_PROVIDER. Choose 'ollama' or 'openai'.")
+        raise RuntimeError("Unknown provider")
 
 
 @lru_cache(maxsize=1)

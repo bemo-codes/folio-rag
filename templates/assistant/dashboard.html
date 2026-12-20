@@ -1,79 +1,110 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}Folio | Your document workspace{% endblock %}
+{% block title %}Folio · Workspace{% endblock %}
 {% block body_class %}workspace-page{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=4.3.1">{% endblock %}
 {% block content %}
-<div class="workspace">
-  <aside class="sidebar">
-    <a class="brand" href="{% url 'dashboard' %}" aria-label="Folio home">
-      <span class="brand-mark">f.</span>
-      <span class="brand-copy"><strong>folio</strong><small>your document workspace</small></span>
-    </a>
-
-    <button class="new-chat-button" id="new-chat-button" type="button"><span>＋</span> New conversation</button>
-
-    <section class="side-section conversation-section">
-      <div class="side-heading">RECENT CONVERSATIONS</div>
-      <div id="conversation-list" class="conversation-list"><div class="side-empty">Your conversations will appear here.</div></div>
-    </section>
-
-    <section class="side-section knowledge-section">
-      <div class="side-heading side-heading-row"><span>YOUR LIBRARY</span><span id="document-count" class="count-pill">0</span></div>
-      <label class="upload-card" id="upload-zone" for="file-input">
-        <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md">
-        <span class="upload-icon">＋</span>
-        <span><strong>Add documents</strong><small>PDF, Word, TXT or Markdown</small></span>
-      </label>
-      <div id="upload-status" class="upload-status" role="status" aria-live="polite"></div>
-      <div id="document-list" class="document-list"><div class="side-empty">No documents added yet.</div></div>
-    </section>
-
-    <div class="sidebar-footer">
-      <div class="privacy-note"><span class="privacy-icon">◈</span><span><strong>Your workspace is private</strong><small>Your files and chats stay scoped to your account.</small></span></div>
-      <div class="account-row">
-        <span class="user-avatar">{{ request.user.username|first|upper }}</span>
-        <span class="account-name"><strong>{{ request.user.username }}</strong><small>{{ request.user.email|default:"Personal workspace" }}</small></span>
-        <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="logout-button" title="Sign out" aria-label="Sign out">↗</button></form>
-      </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <path id="panel" d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/>
+    <path id="book" d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/>
+    <path id="plus" d="M5 12h14M12 5v14"/>
+    <path id="moon" d="M20 15A9 9 0 0 1 9 4a8.7 8.7 0 1 0 11 11Z"/>
+    <path id="sun" d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>
+    <path id="upload" d="M12 16V3M6 9l6-6 6 6M4 15v5h16v-5"/>
+    <path id="arrow" d="M12 20V4M5 11l7-7 7 7"/>
+    <path id="logout" d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/>
+    <path id="lines" d="M4 5h16M4 10h12M4 15h16M4 20h9"/>
+    <path id="search" d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/>
+    <path id="compare" d="M3 7h17l-4-4m5 14H4l4 4"/>
+    <path id="clip" d="M8 12l7-7a4 4 0 0 1 6 6L11 21a6 6 0 0 1-8-9L13 2m-4 9-3 3a2.5 2.5 0 0 0 4 3l8-8"/>
+  </defs>
+</svg>
+<div class="workspace" id="workspace">
+  <button id="scrim" aria-label="Close panel"></button>
+  <aside id="history" aria-label="Conversation history">
+    <div class="bar"><a href="/" class="wordmark"><i>f.</i>folio</a><button class="icon" data-toggle="history" aria-label="Hide conversations"><svg><use href="#panel"/></svg></button></div>
+    <button id="new-chat-button"><svg><use href="#plus"/></svg>New conversation</button>
+    <div class="eyebrow">Recent chats</div>
+    <div id="conversation-list"></div>
+    <footer><b>{{ request.user.username|first|upper }}</b><strong>{{ request.user.username }}</strong>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="icon" title="Sign out" aria-label="Sign out"><svg><use href="#logout"/></svg></button></form>
+    </footer>
+  </aside>
+  <main>
+    <header class="bar">
+      <button class="icon" data-toggle="history" aria-label="Show conversations"><svg><use href="#panel"/></svg></button>
+      <strong id="active-title">New conversation</strong>
+      <button id="chat-tools" type="button" aria-haspopup="dialog" aria-controls="options" aria-label="Conversation options" title="Conversation options" hidden>•••</button>
+      <button class="icon" id="theme" aria-label="Toggle theme"><svg><use href="#moon"/></svg></button>
+      <button class="icon" data-toggle="library" aria-label="Show sources"><svg><use href="#book"/></svg></button>
+    </header>
+    <div id="chat-area" aria-live="polite">
+      <section id="welcome-state">
+        <svg class="art" viewBox="0 0 200 102" aria-hidden="true">
+          <circle cx="101" cy="49" r="39" fill="var(--soft)" stroke="none"/>
+          <circle cx="103" cy="36" r="14" fill="#e2ae6f" stroke="none"/>
+          <path d="M25 86h150M36 90h26m78 0h21M50 83Q27 65 34 47q13 4 16 36m0 0Q19 79 17 64q15-1 33 19M148 83q17-24 29-22-1 16-29 22m4-6q1-31 13-37 5 16-13 37"/>
+          <path d="M49 52q27-4 51 13 24-17 51-13l9 32q-30-3-60 6-30-9-60-6Z" fill="var(--accent)"/>
+          <path d="M53 47q26 0 47 15 21-15 47-15l9 34q-31-3-56 7-25-10-56-7Z" fill="var(--surface)"/>
+          <path d="M59 40q27 2 41 20 14-18 41-20l9 35q-30-1-50 12-20-13-50-12Z" fill="var(--surface)"/>
+          <path d="M100 60v27m-35-36q15 3 27 13m-29-7q16 3 28 12m-30-6q16 2 28 10m46-22q-15 3-27 13m29-7q-16 3-28 12m30-6q-16 2-28 10" opacity=".65"/>
+          <path d="M48 15q0 9 7 9-7 0-7 9 0-9-7-9 7 0 7-9Zm101 3v10m-5-5h10M70 9v6m-3-3h6"/>
+        </svg>
+        <h1>What shall we <em>explore?</em></h1>
+        <p id="welcome-hint">Add a document to start asking questions.</p>
+        <div class="prompts">
+          <button class="prompt-card" data-prompt="Summarize the main ideas in the selected sources."><svg><use href="#lines"/></svg>Summarize</button>
+          <button class="prompt-card" data-prompt="Find the key figures and dates. Cite each source."><svg><use href="#search"/></svg>Find details</button>
+          <button class="prompt-card" data-prompt="Where do the selected sources agree or disagree?"><svg><use href="#compare"/></svg>Compare</button>
+        </div>
+      </section>
+    </div>
+    <div id="dock">
+      <form id="chat-form">
+        <textarea id="question-input" aria-label="Question" rows="1" maxlength="5000" placeholder="Ask about your documents…" required></textarea>
+        <div class="actions">
+          <button type="button" class="icon" id="attach" title="Add documents" aria-label="Add documents"><svg><use href="#clip"/></svg></button>
+          <button type="button" id="scope">All sources</button>
+          <label for="top-k">Passages</label>
+          <select id="top-k" aria-label="Passages"><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select>
+          <button id="stop-button" type="button" hidden>■ Stop</button>
+          <button id="send-button" aria-label="Send question"><svg><use href="#arrow"/></svg></button>
+        </div>
+      </form>
+      <small>Check important answers against the original passages.</small>
+    </div>
+  </main>
+  <aside id="library" aria-label="Sources">
+    <div class="bar"><svg><use href="#book"/></svg><strong>Sources</strong><span id="document-count">0</span><button class="icon" data-toggle="library" aria-label="Hide sources"><svg style="transform:scaleX(-1)"><use href="#panel"/></svg></button></div>
+    <label id="upload-zone">
+      <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt,.md">
+      <svg><use href="#upload"/></svg><strong>Add documents</strong><small>Drop PDF, DOCX, TXT or Markdown here</small>
+    </label>
+    <div id="upload-status" role="status"></div>
+    <label id="all-row"><input type="checkbox" id="all" checked>All sources</label>
+    <div id="document-list"></div>
+    <div class="model"><span id="service-dot"></span><strong id="service-label">Checking workspace…</strong>
+      <small>{% if hosted %}Your question, recent chat and excerpts go to the configured provider.{% else %}Answers use your configured Ollama server.{% endif %}</small>
     </div>
   </aside>
-
-  <main class="main-panel">
-    <header class="topbar">
-      <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong id="active-title">New conversation</strong></div>
-      <div class="service-state"><span class="service-dot" id="service-dot"></span><span id="service-label">Checking connection</span></div>
-    </header>
-
-    <section class="chat-shell">
-      <div id="chat-area" class="chat-area" aria-live="polite">
-        <div class="welcome-state" id="welcome-state">
-          <div class="welcome-kicker">A CLEARER WAY TO WORK WITH YOUR FILES</div>
-          <h1>Your documents,<br><em>in conversation.</em></h1>
-          <p>Bring your notes, reports and research together. Ask a question, compare ideas, or find the detail you remember reading but cannot quite locate.</p>
-          <div class="welcome-divider"></div>
-          <div class="starter-heading">A few ways to get started</div>
-          <div class="prompt-grid">
-            <button class="prompt-card" data-prompt="Give me a clear summary of the main points in my documents."><span class="prompt-symbol">↗</span><span><strong>Get the overview</strong><small>Pull out the main ideas and takeaways.</small></span></button>
-            <button class="prompt-card" data-prompt="What are the most important facts, figures, and dates in my documents?"><span class="prompt-symbol">⌕</span><span><strong>Find the details</strong><small>Surface numbers, dates and key facts.</small></span></button>
-            <button class="prompt-card" data-prompt="Compare the main arguments or approaches across my documents."><span class="prompt-symbol">⇄</span><span><strong>Compare sources</strong><small>Spot similarities and differences.</small></span></button>
-            <button class="prompt-card" data-prompt="Explain the most technical parts in simple language."><span class="prompt-symbol">¶</span><span><strong>Make it clearer</strong><small>Break down difficult sections.</small></span></button>
-          </div>
-          <div class="welcome-hint" id="welcome-hint">Start by adding a document in your library.</div>
-        </div>
-      </div>
-
-      <div class="composer-area">
-        <form id="chat-form" class="composer">
-          <textarea id="question-input" rows="1" maxlength="5000" placeholder="Ask a question about your documents..." required></textarea>
-          <div class="composer-bottom">
-            <div class="composer-note"><span class="note-dot"></span><span>Answers are grounded in your library</span><label for="top-k">Passages</label><select id="top-k"><option value="3">3</option><option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option></select></div>
-            <button id="send-button" class="send-button" type="submit"><span>Send</span><span class="send-arrow">↑</span></button>
-          </div>
-        </form>
-        <div class="composer-footnote">Folio can make mistakes. Check important details in the original document.</div>
-      </div>
-    </section>
-  </main>
 </div>
+<dialog id="options" aria-labelledby="options-heading">
+  <form id="rename-form">
+    <button type="button" id="close-tools" aria-label="Close options">×</button>
+    <h2 id="options-heading">Conversation options</h2>
+    <label for="chat-title">Conversation title</label>
+    <input id="chat-title" required maxlength="100" autocomplete="off">
+    <p id="tools-error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="export-chat">Export Markdown</button>
+      <button id="rename-chat">Save title</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="preview" aria-labelledby="passage-name">
+  <form method="dialog"><button aria-label="Close passage">×</button></form>
+  <div class="eyebrow" id="passage-label"></div><h2 id="passage-name"></h2><p id="passage-text"></p>
+</dialog>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/dashboard.js' %}" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/dashboard.js' %}?v=4.3.1" defer></script>{% endblock %}
