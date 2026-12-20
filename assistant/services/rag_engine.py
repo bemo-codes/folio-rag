@@ -18,6 +18,7 @@ from ollama import Client as OllamaClient
 from openai import OpenAI
 from pypdf import PdfReader
 from assistant.models import Document
+from .evidence import extract_evidence, requires_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -254,7 +255,7 @@ class RAGEngine:
         else:
             matches = self.search_passages(question, limit, user_scope)
 
-        passages, sources = [], []
+        passages, sources, evidence = [], [], []
         for chunk, metadata, distance in matches:
             if not metadata or metadata.get("doc_id") not in allowed or metadata.get("user_id") != str(user_id):
                 raise RuntimeError("Unexpected document ownership")
@@ -265,6 +266,10 @@ class RAGEngine:
             chunk_number = int((metadata or {}).get("chunk_index", 0))
             passages.append(f"[S{source_number}] {source_name}, passage {chunk_number + 1}\n{chunk}")
             sources.append({"tag": f"S{source_number}", "name": source_name, "chunk": chunk_number, "document_id": metadata["doc_id"]})
+            evidence.append((chunk, sources[-1]))
+
+        if requires_evidence(question):
+            return extract_evidence(question, evidence, self.generate)
 
         if not passages:
             return {
